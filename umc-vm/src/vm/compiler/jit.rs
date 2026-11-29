@@ -11,7 +11,6 @@ use crate::vm::memory::safe::SafeMemoryManager;
 use crate::vm::{RegState, SafeAddress};
 
 use std::ffi::c_void;
-use std::fmt::Debug;
 use std::marker::PhantomData;
 use umc_model::instructions::Instruction;
 
@@ -102,8 +101,9 @@ impl<E: Emitter> Jit<E> {
 
         // high bit set means hand the pc to the interpreter
         if exit_pc & INTERPRET_BIT != 0 {
-            self.interpret_exits[exit_pc as usize] += 1;
-            BlockExit::Interpret((exit_pc & !INTERPRET_BIT) as usize)
+            let pc = (exit_pc & !INTERPRET_BIT) as usize;
+            self.interpret_exits[pc] += 1;
+            BlockExit::Interpret(pc)
         } else {
             BlockExit::Goto(exit_pc as usize)
         }
@@ -322,6 +322,24 @@ mod tests {
         assert_eq!(exit, BlockExit::Interpret(1));
         // effects before the div are kept, registers written after it are untouched
         assert_eq!([get(&state, 2), get(&state, 3), get(&state, 4)], [5, 1, 7]);
+    }
+
+    #[test]
+    fn util_counters_track_entries_exits_and_blacklist() {
+        let program = assemble_prog(DIV_PROG).unwrap().instructions;
+        let mut jit = NativeJit::new(program.len());
+        let mut layout = FrameLayout::new();
+        let request = jit.compile_block(&program, 0, &mut layout).unwrap();
+        let (mut state, mut memory) = (RegState::new(), SafeMemoryManager::new());
+        // u64:1 unset so div bails at pc 1
+        jit.execute_block(&request.block, &layout, &mut state, &mut memory, &[]);
+        assert_eq!(jit.native_entries, 1);
+        assert_eq!(jit.interpret_exits, [0, 1, 0]);
+
+        let bad = assemble_prog("add u65:0, u65:0, #1\n").unwrap().instructions;
+        let mut jit = NativeJit::new(bad.len());
+        assert!(jit.compile_block(&bad, 0, &mut FrameLayout::new()).is_err());
+        assert!(jit.blacklisted_pcs[0].is_some());
     }
 
     #[test]

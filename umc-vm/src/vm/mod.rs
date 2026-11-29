@@ -161,6 +161,7 @@ impl VirtualMachine {
             }
             self.execute_step();
         }
+        #[cfg(feature = "jit")]
         if self.jit.jit_util {
             println!("\nNative entry calls: {}", self.jit.jit.native_entries);
             println!("\nInterpret Exits:");
