@@ -59,6 +59,8 @@ pub struct VMOptions {
     pub verbose: bool,
     /// Ignored when the `jit` feature is disabled
     pub jit_threshold: u32,
+    /// Whether to print information on entries into native code to see JIT utilisation
+    pub jit_util: bool,
 }
 
 impl VMOptions {
@@ -68,6 +70,7 @@ impl VMOptions {
         Self {
             verbose: true,
             jit_threshold: DEFAULT_THRESHOLD,
+            jit_util: true,
         }
     }
 }
@@ -122,6 +125,7 @@ impl VirtualMachine {
                 layout: FrameLayout::new(),
                 threshold: options.jit_threshold,
                 verbose: options.verbose,
+                jit_util: options.jit_util,
             },
         })
     }
@@ -157,8 +161,20 @@ impl VirtualMachine {
             }
             self.execute_step();
         }
-        if self.verbose {
-            println!("Native entry calls: {}", self.jit.jit.native_entries);
+        if self.jit.jit_util {
+            println!("\nNative entry calls: {}", self.jit.jit.native_entries);
+            println!("\nInterpret Exits:");
+            for (i, pc) in self.jit.jit.interpret_exits.iter().enumerate() {
+                if *pc != 0 {
+                    println!("\t{pc} exits to interpreter at PC {i}");
+                }
+            }
+            println!("\nBlacklisted Blocks:");
+            for (i, pc) in self.jit.jit.blacklisted_pcs.iter().enumerate() {
+                if let Some(s) = pc {
+                    println!("\tBlock at {i} blacklisted for reason: {s}");
+                }
+            }
         }
     }
 

@@ -11,6 +11,7 @@ use crate::vm::memory::safe::SafeMemoryManager;
 use crate::vm::{RegState, SafeAddress};
 
 use std::ffi::c_void;
+use std::fmt::Debug;
 use std::marker::PhantomData;
 use umc_model::instructions::Instruction;
 
@@ -54,6 +55,8 @@ pub struct Jit<E: Emitter> {
     runtime: Runtime,
     table: Box<[usize]>,
     pub native_entries: u64,
+    pub interpret_exits: Vec<u64>,
+    pub blacklisted_pcs: Vec<Option<String>>,
 }
 
 impl<E: Emitter> Jit<E> {
@@ -67,6 +70,8 @@ impl<E: Emitter> Jit<E> {
             _emitter: PhantomData,
             table,
             native_entries: 0,
+            interpret_exits: vec![0; program_len],
+            blacklisted_pcs: vec![None; program_len],
         }
     }
 
@@ -97,6 +102,7 @@ impl<E: Emitter> Jit<E> {
 
         // high bit set means hand the pc to the interpreter
         if exit_pc & INTERPRET_BIT != 0 {
+            self.interpret_exits[exit_pc as usize] += 1;
             BlockExit::Interpret((exit_pc & !INTERPRET_BIT) as usize)
         } else {
             BlockExit::Goto(exit_pc as usize)
@@ -153,7 +159,10 @@ impl<E: Emitter> Compiler for Jit<E> {
                     },
                 })
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                self.blacklisted_pcs[entry_pc as usize] = Some(format!("{:?}", e));
+                Err(e)
+            }
         }
     }
 

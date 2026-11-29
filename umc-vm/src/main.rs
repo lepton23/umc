@@ -18,6 +18,10 @@ struct Args {
     /// Turn verbose mode on
     #[arg(short, long)]
     verbose: bool,
+
+    /// turn jit utilisation info on
+    #[arg(short, long)]
+    util: bool,
 }
 
 fn main() {
@@ -64,6 +68,7 @@ fn main() {
     let options = VMOptions {
         verbose: args.verbose,
         jit_threshold: umc_vm::vm::DEFAULT_THRESHOLD,
+        jit_util: args.util,
     };
     println!("Executing program");
     VirtualMachine::create(prog, options).unwrap().execute();

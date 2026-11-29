@@ -21,6 +21,7 @@ pub struct JitEngine {
     pub layout: FrameLayout,
     pub threshold: u32,
     pub verbose: bool,
+    pub jit_util: bool,
 }
 
 impl JitEngine {
