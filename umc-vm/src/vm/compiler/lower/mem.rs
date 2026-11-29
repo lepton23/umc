@@ -90,6 +90,7 @@ pub(super) fn add<E: Emitter>(
     load_block_checked(cx, a, Tmp::T0);
     cx.e.load_slot(Tmp::T1, next(a), OpWidth::W64);
     address::load_offset(cx, offset, Tmp::T2)?;
+
     cx.e.alu(
         AluOp::Add,
         Tmp::T0,
@@ -98,35 +99,6 @@ pub(super) fn add<E: Emitter>(
         OpWidth::W64,
         Signedness::Unsigned,
     );
-
-    // saturating add_signed clamps on wrap, hand that case to interpreter
-    let neg = cx.e.new_label();
-    let done = cx.e.new_label();
-    cx.e.branch_cmp(
-        CmpCond::Lt,
-        Tmp::T2,
-        Src::Imm(0),
-        OpWidth::W64,
-        Signedness::Signed,
-        neg,
-    );
-    cx.bail_if(
-        CmpCond::Lt,
-        Tmp::T0,
-        Src::Tmp(Tmp::T1),
-        OpWidth::W64,
-        Signedness::Unsigned,
-    );
-    cx.e.jump(done);
-    cx.e.bind(neg);
-    cx.bail_if(
-        CmpCond::Gt,
-        Tmp::T0,
-        Src::Tmp(Tmp::T1),
-        OpWidth::W64,
-        Signedness::Unsigned,
-    );
-    cx.e.bind(done);
 
     let d = cx.layout.mem_write_slot(dst.index);
     cx.e.store_slot(next(d), Tmp::T0, OpWidth::W64);
