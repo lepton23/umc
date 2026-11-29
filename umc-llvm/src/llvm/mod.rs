@@ -8,7 +8,7 @@
 //!   index >= FIRST_LOCAL     values local to a function
 //! bit fo a shortcut: register numbering is global and nothing is spilled so recursion is unsupported
 //! direct recursion panics and mutual recursion miscompiles but PolyBench has none so it's fine for these purposes
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use llvm_ir::constant::Float;
 use llvm_ir::types::FPType;
@@ -246,6 +246,10 @@ struct Tx<'m> {
     vals: HashMap<Name, V>,
     ret_addr: RegIndex,
     ptr_bytes: u64,
+    // allocas held in a register instead of heap memory, see promotable()
+    promoted: HashSet<Name>,
+    // entry-block heap allocas, freed before each ret
+    frees: Vec<V>,
 }
 
 /// Translate whole module into UMC program that runs `main`
@@ -260,6 +264,8 @@ pub fn translate(module: &Module) -> Program {
         vals: HashMap::new(),
         ret_addr: 0,
         ptr_bytes: module.data_layout.alignments.ptr_alignment(0).size as u64 / 8,
+        promoted: HashSet::new(),
+        frees: vec![],
     };
 
     // Entry stub: give main's argc/argv defined values, call it then halt
@@ -353,6 +359,10 @@ impl<'m> Tx<'m> {
         }
     }
 
+    fn is_promoted(&self, op: &Operand) -> bool {
+        matches!(op, Operand::LocalOperand { name, .. } if self.promoted.contains(name))
+    }
+
     // get bits of LLVM operand
     fn bits(&self, op: &Operand) -> u32 {
         match &*self.module.type_of(op) {
@@ -436,6 +446,8 @@ impl<'m> Tx<'m> {
     fn function(&mut self, f: &Function) {
         self.fname = sanitise(&f.name);
         self.vals.clear();
+        self.frees.clear();
+        self.promoted = promotable(self.module, f);
         self.label(format!("FN_{}", self.fname));
 
         // make sure < 16 params
@@ -465,7 +477,12 @@ impl<'m> Tx<'m> {
             for inst in &bb.instrs {
                 if let Some(n) = inst.try_get_result() {
                     // add result values of each basic block to fresh registers
-                    let r = self.tmp(class_of(&self.module.type_of(inst)));
+                    // a promoted alloca's register holds the slot's value, not a pointer to it
+                    let ty = match inst {
+                        LI::Alloca(a) if self.promoted.contains(n) => a.allocated_type.clone(),
+                        _ => self.module.type_of(inst),
+                    };
+                    let r = self.tmp(class_of(&ty));
                     self.vals.insert(n.clone(), r);
                 }
             }
@@ -505,6 +522,9 @@ impl<'m> Tx<'m> {
                     let v = self.val(op);
                     let ret = reg(class_of(&self.module.type_of(op)), 0);
                     self.out.push(mov(&ret, v));
+                }
+                for m in &self.frees {
+                    self.out.push(Instruction::Free(m.rm()));
                 }
                 // jump to n:<ret_addr>
                 self.out
@@ -800,8 +820,10 @@ impl<'m> Tx<'m> {
 
             // Memory arms
             LI::Alloca(x) => {
-                // shortcut: allocas are heap-allocated and never freed so fine while they stay out of loops (-O2)
-                // most will be removed with -O2 optimisation
+                if self.promoted.contains(&x.dest) {
+                    return; // lives in its pre-allocated register
+                }
+                // shortcut: non-entry allocas are heap-allocated and never freed, fine while they stay out of loops
                 let n = match self.val(&x.num_elements) {
                     V::I(RegOrConstant::Const(n)) => n as u64,
                     v => unimplemented!("dynamic alloca {v:?}"),
@@ -809,6 +831,10 @@ impl<'m> Tx<'m> {
                 let d = dst(self, &x.dest);
                 let size = RegOrConstant::Const(size_of(&x.allocated_type, self.ptr_bytes) * n);
                 self.out.push(Instruction::Alloc(d.rm(), size));
+                // entry block dominates every ret, so the slot is always allocated when freed
+                if f.basic_blocks[0].instrs.iter().any(|i| i.try_get_result() == Some(&x.dest)) {
+                    self.frees.push(d);
+                }
             }
             LI::Load(x) => {
                 // shortcut: loads from globals (e.g. `@stderr`) are skipped and leave the value undefined,
@@ -819,9 +845,18 @@ impl<'m> Tx<'m> {
                     return;
                 }
                 let (d, a) = (dst(self, &x.dest), self.val(&x.address));
+                if self.is_promoted(&x.address) {
+                    self.out.push(mov(&d, a));
+                    return;
+                }
                 self.out.push(Instruction::Load(d.any(), a.m()));
             }
             LI::Store(x) => {
+                if self.is_promoted(&x.address) {
+                    let (a, v) = (self.val(&x.address), self.val(&x.value));
+                    self.out.push(mov(&a, v));
+                    return;
+                }
                 let (a, v) = (self.val(&x.address), self.in_reg(&x.value));
                 self.out.push(Instruction::Store(a.m(), v.any()));
             }
@@ -1059,6 +1094,48 @@ impl<'m> Tx<'m> {
             unimplemented!("call to external function {n}");
         }
     }
+}
+
+/// Scalar allocas used only as the address of same-typed loads/stores can live in one mutable register.
+/// UMC regs are rewritable (phi copies rely on this too), so unlike mem2reg no phis need placing
+fn promotable(module: &Module, f: &Function) -> HashSet<Name> {
+    let instrs = || f.basic_blocks.iter().flat_map(|b| &b.instrs);
+    // shortcut: uses are counted by matching operands' Debug text; stray matches only block promotion,
+    // swap for a real operand visitor if one becomes available
+    let text: String = f
+        .basic_blocks
+        .iter()
+        .map(|b| format!("{:?}{:?}", b.instrs, b.term))
+        .collect();
+    instrs()
+        .filter_map(|i| match i {
+            LI::Alloca(a)
+                if matches!(
+                    *a.allocated_type,
+                    Type::IntegerType { .. } | Type::FPType(_) | Type::PointerType { .. }
+                ) && matches!(&a.num_elements, Operand::ConstantOperand(c)
+                    if matches!(**c, Constant::Int { value: 1, .. })) =>
+            {
+                Some(a)
+            }
+            _ => None,
+        })
+        .filter(|a| {
+            let is_a = |op: &Operand| matches!(op, Operand::LocalOperand { name, .. } if *name == a.dest);
+            let ok = instrs()
+                .filter(|i| match i {
+                    LI::Load(l) => is_a(&l.address) && l.loaded_ty == a.allocated_type,
+                    LI::Store(s) => {
+                        is_a(&s.address) && module.type_of(&s.value) == a.allocated_type
+                    }
+                    _ => false,
+                })
+                .count();
+            // a store of the slot's own address adds a second match, so it is rejected too
+            text.matches(&format!("name: {:?},", a.dest)).count() == ok
+        })
+        .map(|a| a.dest.clone())
+        .collect()
 }
 
 // check if basic block has phi nodes
