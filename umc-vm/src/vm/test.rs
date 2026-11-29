@@ -337,6 +337,28 @@ fn hot_div_mod_loop() {
     assert_eq!(vm.inspect_uint::<u64>(2, u64::BITS), mod_sum);
 }
 
+#[test]
+fn hot_mem_mov_loop() {
+    // compiled `mov m, m` must copy block and offset, a decoy block 0 catches a dropped block id
+    const PROG: &str = "
+        alloc m:1, #8
+        alloc m:2, #400
+        mov u64:0, #0
+    .LOOP:
+        mov m:3, m:2
+        mul u64:1, u64:0, #8
+        add m:4, m:3, u64:1
+        store m:4, u64:0
+        add u64:0, u64:0, #1
+        slt u1:0, u64:0, #50
+        bnz .LOOP, u1:0
+        add m:4, m:2, #392
+        load u64:2, m:4
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_uint::<u64>(2, u64::BITS), 49);
+}
+
 #[cfg(feature = "jit")]
 #[test]
 fn jit_only_compiles_block_leaders() {

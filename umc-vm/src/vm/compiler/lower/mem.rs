@@ -75,7 +75,8 @@ pub(super) fn mov<E: Emitter>(
     cx.e.load_slot(Tmp::T1, next(a), OpWidth::W64);
 
     let d = cx.layout.mem_write_slot(dst.index);
-    cx.e.store_slot(d, Tmp::T1, OpWidth::W64);
+    cx.e.store_slot(d, Tmp::T0, OpWidth::W64);
+    cx.e.store_slot(next(d), Tmp::T1, OpWidth::W64);
 
     Ok(Flow::Next)
 }
