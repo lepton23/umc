@@ -53,7 +53,7 @@ fn load<E: Emitter>(
         RegOrConstant::Const(c) => cx.e.fmov_imm(t, imm_bits(*c, w), w),
         RegOrConstant::Reg(r) => {
             let s = slot(cx, r, w)?;
-            cx.e.fload_slot(t, s, w);
+            cx.fload_slot(t, s, w);
         }
     }
     Ok(())

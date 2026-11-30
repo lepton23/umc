@@ -37,6 +37,11 @@ pub(super) fn freg(t: FTmp) -> u8 {
         FTmp::F0 => 0,
         FTmp::F1 => 1,
         FTmp::F2 => 2,
+        FTmp::H0 => 3,
+        FTmp::H1 => 4,
+        FTmp::H2 => 5,
+        FTmp::H3 => 6,
+        FTmp::H4 => 7,
     }
 }
 

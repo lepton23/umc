@@ -32,6 +32,16 @@ impl FloatEmitter for X86Emitter {
         };
         record(&mut self.error, r);
     }
+    fn fmov_rr(&mut self, dst: FTmp, src: FTmp, w: OpWidth) {
+        match w {
+            OpWidth::W64 => {
+                record(&mut self.error, self.asm.movsd_2(xmm(dst), xmm(src)));
+            }
+            OpWidth::W32 => {
+                record(&mut self.error, self.asm.movss(xmm(dst), xmm(src)));
+            }
+        }
+    }
 
     fn fsqrt(&mut self, dst: FTmp, w: OpWidth) {
         let r = match w {

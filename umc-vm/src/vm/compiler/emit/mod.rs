@@ -15,6 +15,7 @@ const _: () = assert!(cfg!(target_endian = "little"));
 
 // Home registers will be used to cache values between blocks to avoid unnecessary loads
 pub const HOMES: [Tmp; 5] = [Tmp::H0, Tmp::H1, Tmp::H2, Tmp::H3, Tmp::H4];
+pub const FHOMES: [FTmp; 5] = [FTmp::H0, FTmp::H1, FTmp::H2, FTmp::H3, FTmp::H4];
 
 #[cfg(target_arch = "aarch64")]
 pub type NativeEmitter = aarch64::ArmEmitter;
@@ -38,6 +39,11 @@ pub enum FTmp {
     F0,
     F1,
     F2,
+    H0,
+    H1,
+    H2,
+    H3,
+    H4,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpWidth {
@@ -115,6 +121,16 @@ pub fn home_from_idx(idx: usize) -> Tmp {
         3 => Tmp::H3,
         4 => Tmp::H4,
         _ => panic!("Only 5 home/cache registers are supported"),
+    }
+}
+pub fn fhome_from_idx(idx: usize) -> FTmp {
+    match idx {
+        0 => FTmp::H0,
+        1 => FTmp::H1,
+        2 => FTmp::H2,
+        3 => FTmp::H3,
+        4 => FTmp::H4,
+        _ => panic!("Only 5 float home/cache registers are supported"),
     }
 }
 
@@ -200,6 +216,7 @@ pub trait FloatEmitter {
 
     // raw IEEE bits, f32 in low 32
     fn fmov_imm(&mut self, dst: FTmp, bits: u64, w: OpWidth);
+    fn fmov_rr(&mut self, dst: FTmp, src: FTmp, w: OpWidth);
 
     // dst = sqrt(dst)
     fn fsqrt(&mut self, dst: FTmp, w: OpWidth);

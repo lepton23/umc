@@ -40,8 +40,10 @@ struct Ctx<'a, E: Emitter> {
     bails: Vec<(Label, usize)>,
     // which slot each home reg mirrors
     homes: [Option<(FrameSlot, OpWidth)>; 5],
-    // round robin victim
+    fhomes: [Option<(FrameSlot, OpWidth)>; 5],
+    // round robin victims
     next_home: usize,
+    next_fhome: usize,
     // instruction currently being lowered
     pc: usize,
     entry: usize,
@@ -55,7 +57,9 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             table,
             bails: Vec::new(),
             homes: [None; 5],
+            fhomes: [None; 5],
             next_home: 0,
+            next_fhome: 0,
             pc,
             entry: pc,
         }
@@ -118,13 +122,21 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             self.bind(slot, t, w);
         }
     }
+    fn fload_slot(&mut self, f: FTmp, slot: FrameSlot, w: OpWidth) {
+        if let Some(h) = self.fhome_of(slot, w) {
+            self.e.fmov_rr(f, h, w);
+        } else {
+            self.e.fload_slot(f, slot, w);
+            self.fbind(slot, f, w);
+        }
+    }
     fn store_slot(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
         self.invalidate(slot);
         self.e.store_slot(slot, t, w);
     }
     fn fstore_slot(&mut self, slot: FrameSlot, f: FTmp, w: OpWidth) {
-        self.invalidate(slot);
-        self.e.fstore_slot(slot, t, w);
+        self.finvalidate(slot);
+        self.e.fstore_slot(slot, f, w);
     }
     // host calls clobber caller-saved homes (r8 / r9, all of arm x11-15)
     // adn they can also write any slot through Arg::Frame
@@ -135,17 +147,33 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     }
 
     fn home_of(&mut self, slot: FrameSlot, w: OpWidth) -> Option<Tmp> {
-        for (i, home) in &mut self.homes.iter().enumerate() {
-            if matches!(h, Some((s, _)) if *s == slot) {
+        for (i, h) in self.homes.iter_mut().enumerate() {
+            if let Some((s, h_w)) = h {
+                if *s != slot {
+                    continue;
+                }
                 // both slot and width match returns home Tmp
                 // or if stored slot is W64 and check is for W32, since the bottom 32 bits will be the same
-                if matches!(h, Some((_, h_w)) if *h_w == w)
-                    || (matches!(h, Some((_, h_w)) if *h_w == OpWidth::W64) && w == OpWidth::W32)
-                {
+                if *h_w == w || (*h_w == OpWidth::W64 && w == OpWidth::W32) {
                     return Some(home_from_idx(i));
                 }
                 // width mismatch should drop entry
-                *h == None;
+                *h = None;
+            }
+        }
+        None
+    }
+    fn fhome_of(&mut self, slot: FrameSlot, w: OpWidth) -> Option<FTmp> {
+        for (i, h) in self.fhomes.iter_mut().enumerate() {
+            if let Some((s, h_w)) = h {
+                if *s != slot {
+                    continue;
+                }
+                if *h_w == w {
+                    return Some(fhome_from_idx(i));
+                }
+                // Width mismatch: drop the entry
+                *h = None;
             }
         }
         None
@@ -157,17 +185,31 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         self.e.mov_rr(home_from_idx(self.next_home), t, w);
         self.next_home = (self.next_home + 1) % 5;
     }
+    fn fbind(&mut self, slot: FrameSlot, f: FTmp, w: OpWidth) {
+        self.finvalidate(slot);
+        self.fhomes[self.next_fhome] = Some((slot, w));
+        self.e.fmov_rr(fhome_from_idx(self.next_fhome), f, w);
+        self.next_fhome = (self.next_fhome + 1) % 5;
+    }
 
     fn invalidate(&mut self, slot: FrameSlot) {
         for h in &mut self.homes {
             if matches!(h, Some((s, _)) if *s == slot) {
-                *h == None;
+                *h = None;
+            }
+        }
+    }
+    fn finvalidate(&mut self, slot: FrameSlot) {
+        for h in &mut self.fhomes {
+            if matches!(h, Some((s, _)) if *s == slot) {
+                *h = None;
             }
         }
     }
 
     fn clear(&mut self) {
         self.homes = [None; 5];
+        self.fhomes = [None; 5];
     }
 }
 

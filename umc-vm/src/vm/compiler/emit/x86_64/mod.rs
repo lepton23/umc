@@ -89,6 +89,11 @@ pub(super) fn xmm(t: FTmp) -> AsmRegisterXmm {
         FTmp::F0 => xmm0,
         FTmp::F1 => xmm1,
         FTmp::F2 => xmm2,
+        FTmp::H0 => xmm3,
+        FTmp::H1 => xmm4,
+        FTmp::H2 => xmm5,
+        FTmp::H3 => xmm6,
+        FTmp::H4 => xmm7,
     }
 }
 

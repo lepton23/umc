@@ -52,6 +52,14 @@ impl FloatEmitter for ArmEmitter {
             OpWidth::W32 => arm!(self.ops ; fmov S(d), W(SCRATCH)),
         }
     }
+    fn fmov_rr(&mut self, dst: FTmp, src: FTmp, w: OpWidth) {
+        let d = freg(dst);
+        let s = freg(src);
+        match w {
+            OpWidth::W64 => arm!(self.ops ; fmov D(d), D(s)),
+            OpWidth::W32 => arm!(self.ops ; fmov S(d), S(s)),
+        }
+    }
 
     fn fsqrt(&mut self, dst: FTmp, w: OpWidth) {
         let d = freg(dst);
