@@ -24,6 +24,11 @@ pub(super) fn reg(t: Tmp) -> u8 {
         Tmp::T0 => 0,
         Tmp::T1 => 1,
         Tmp::T2 => 2,
+        Tmp::H0 => 11,
+        Tmp::H1 => 12,
+        Tmp::H2 => 13,
+        Tmp::H3 => 14,
+        Tmp::H4 => 15,
     }
 }
 

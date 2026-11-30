@@ -251,7 +251,7 @@ pub(super) fn sqrt<E: Emitter, RT: JitInt>(
         cx.bail_if(CmpCond::Lt, Tmp::T0, Src::Imm(0), w, Signedness::Signed);
     }
     // non-negative and zero extended here, so one u64 isqrt covers every width
-    cx.e.call_host(jit_isqrt as *const () as usize, &[Arg::Tmp(Tmp::T0)]);
+    cx.call_host(jit_isqrt as *const () as usize, &[Arg::Tmp(Tmp::T0)]);
     cx.store(dst, Tmp::T0, w);
     Ok(Flow::Next)
 }

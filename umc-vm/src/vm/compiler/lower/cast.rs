@@ -93,7 +93,7 @@ fn int_src<E: Emitter, RT: JitInt>(
 // shortcut: host call per float cast, upgrade to cvt / fcvtz* in the emitters if casts show up hot
 fn call<E: Emitter>(cx: &mut Ctx<E>, src: u64, dst: u64) {
     let f = jit_num_cast as *const () as usize;
-    cx.e.call_host(f, &[Arg::Tmp(Tmp::T0), Arg::Imm(src), Arg::Imm(dst)]);
+    cx.call_host(f, &[Arg::Tmp(Tmp::T0), Arg::Imm(src), Arg::Imm(dst)]);
 }
 
 fn to_float<E: Emitter>(
@@ -104,7 +104,7 @@ fn to_float<E: Emitter>(
     let w = float::fwidth(cx, dst.width)?;
     call(cx, src, CAST_F | bits(w));
     let d = cx.layout.write_slot(FloatRegT::key(dst));
-    cx.e.store_slot(d, Tmp::T0, w);
+    cx.store_slot(d, Tmp::T0, w);
     Ok(Flow::Next)
 }
 

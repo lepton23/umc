@@ -70,7 +70,7 @@ pub(super) fn load_bits<E: Emitter>(
         RegOrConstant::Const(c) => cx.e.mov_imm(t, imm_bits(*c, w), w),
         RegOrConstant::Reg(r) => {
             let s = slot(cx, r, w)?;
-            cx.e.load_slot(t, s, w);
+            cx.load_slot(t, s, w);
         }
     }
     Ok(())
@@ -97,7 +97,7 @@ pub(super) fn binop<E: Emitter>(
     load(cx, rhs, FTmp::F1, w)?;
     cx.e.falu(fop, FTmp::F0, FTmp::F1, w);
     let d = cx.layout.write_slot(FloatRegT::key(dst));
-    cx.e.fstore_slot(d, FTmp::F0, w);
+    cx.fstore_slot(d, FTmp::F0, w);
     Ok(Flow::Next)
 }
 
@@ -124,9 +124,9 @@ fn rem<E: Emitter>(
         OpWidth::W32 => jit_frem_f32 as *const () as usize,
         OpWidth::W64 => jit_frem_f64 as *const () as usize,
     };
-    cx.e.call_host(f, &[Arg::Tmp(Tmp::T0), Arg::Tmp(Tmp::T1)]);
+    cx.call_host(f, &[Arg::Tmp(Tmp::T0), Arg::Tmp(Tmp::T1)]);
     let d = cx.layout.write_slot(FloatRegT::key(dst));
-    cx.e.store_slot(d, Tmp::T0, w);
+    cx.store_slot(d, Tmp::T0, w);
     Ok(Flow::Next)
 }
 
@@ -158,7 +158,7 @@ pub(super) fn sqrt<E: Emitter>(
     load(cx, &RegOrConstant::Reg(*dst), FTmp::F0, w)?;
     cx.e.fsqrt(FTmp::F0, w);
     let d = cx.layout.write_slot(FloatRegT::key(dst));
-    cx.e.fstore_slot(d, FTmp::F0, w);
+    cx.fstore_slot(d, FTmp::F0, w);
     Ok(Flow::Next)
 }
 
@@ -174,9 +174,9 @@ pub(super) fn exp<E: Emitter>(
         OpWidth::W32 => jit_exp_f32 as *const () as usize,
         OpWidth::W64 => jit_exp_f64 as *const () as usize,
     };
-    cx.e.call_host(f, &[Arg::Tmp(Tmp::T0)]);
+    cx.call_host(f, &[Arg::Tmp(Tmp::T0)]);
     let d = cx.layout.write_slot(FloatRegT::key(dst));
-    cx.e.store_slot(d, Tmp::T0, w);
+    cx.store_slot(d, Tmp::T0, w);
     Ok(Flow::Next)
 }
 
@@ -194,8 +194,8 @@ pub(super) fn pow<E: Emitter>(
         OpWidth::W32 => jit_pow_f32 as *const () as usize,
         OpWidth::W64 => jit_pow_f64 as *const () as usize,
     };
-    cx.e.call_host(f, &[Arg::Tmp(Tmp::T0), Arg::Tmp(Tmp::T1)]);
+    cx.call_host(f, &[Arg::Tmp(Tmp::T0), Arg::Tmp(Tmp::T1)]);
     let d = cx.layout.write_slot(FloatRegT::key(dst));
-    cx.e.store_slot(d, Tmp::T0, w);
+    cx.store_slot(d, Tmp::T0, w);
     Ok(Flow::Next)
 }

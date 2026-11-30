@@ -34,7 +34,7 @@ fn addr_slot<E: Emitter>(cx: &mut Ctx<E>, op: &RegOrConstant<MemRegT>) -> FrameS
 
 /// block into t, interpreter panics or skips on unset address so let it
 fn load_block_checked<E: Emitter>(cx: &mut Ctx<E>, a: FrameSlot, t: Tmp) {
-    cx.e.load_slot(t, a, OpWidth::W64);
+    cx.load_slot(t, a, OpWidth::W64);
     cx.bail_if(
         CmpCond::Eq,
         t,
@@ -47,7 +47,7 @@ fn load_block_checked<E: Emitter>(cx: &mut Ctx<E>, a: FrameSlot, t: Tmp) {
 /// host status in T0, nonzero means the access failed
 /// host returns u32 so only the low half of T0 is defined
 fn call_checked<E: Emitter>(cx: &mut Ctx<E>, f: usize, args: &[Arg]) {
-    cx.e.call_host(f, args);
+    cx.call_host(f, args);
     cx.bail_if(
         CmpCond::Ne,
         Tmp::T0,
@@ -72,11 +72,11 @@ pub(super) fn mov<E: Emitter>(
 ) -> Result<Flow, CompileError> {
     let a = addr_slot(cx, src);
     load_block_checked(cx, a, Tmp::T0);
-    cx.e.load_slot(Tmp::T1, next(a), OpWidth::W64);
+    cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
 
     let d = cx.layout.mem_write_slot(dst.index);
-    cx.e.store_slot(d, Tmp::T0, OpWidth::W64);
-    cx.e.store_slot(next(d), Tmp::T1, OpWidth::W64);
+    cx.store_slot(d, Tmp::T0, OpWidth::W64);
+    cx.store_slot(next(d), Tmp::T1, OpWidth::W64);
 
     Ok(Flow::Next)
 }
@@ -89,7 +89,7 @@ pub(super) fn add<E: Emitter>(
 ) -> Result<Flow, CompileError> {
     let a = addr_slot(cx, base);
     load_block_checked(cx, a, Tmp::T0);
-    cx.e.load_slot(Tmp::T1, next(a), OpWidth::W64);
+    cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
     address::load_offset(cx, offset, Tmp::T2)?;
 
     cx.e.alu(
@@ -102,10 +102,10 @@ pub(super) fn add<E: Emitter>(
     );
 
     let d = cx.layout.mem_write_slot(dst.index);
-    cx.e.store_slot(next(d), Tmp::T0, OpWidth::W64);
+    cx.store_slot(next(d), Tmp::T0, OpWidth::W64);
     // d may equal a, block is unchanged either way
-    cx.e.load_slot(Tmp::T0, a, OpWidth::W64);
-    cx.e.store_slot(d, Tmp::T0, OpWidth::W64);
+    cx.load_slot(Tmp::T0, a, OpWidth::W64);
+    cx.store_slot(d, Tmp::T0, OpWidth::W64);
 
     Ok(Flow::Next)
 }
@@ -132,8 +132,8 @@ pub(super) fn compare<E: Emitter>(
         Signedness::Unsigned,
         other,
     );
-    cx.e.load_slot(Tmp::T1, next(l), OpWidth::W64);
-    cx.e.load_slot(Tmp::T2, next(r), OpWidth::W64);
+    cx.load_slot(Tmp::T1, next(l), OpWidth::W64);
+    cx.load_slot(Tmp::T2, next(r), OpWidth::W64);
     cx.e.set_cmp(
         Tmp::T0,
         cmp_cond(cond),
@@ -189,11 +189,11 @@ pub(super) fn load<E: Emitter>(
             return host_access(cx, host_mem::jit_load_mem as *const () as usize, a, d);
         }
     };
-    cx.e.load_slot(Tmp::T0, a, OpWidth::W64);
-    cx.e.load_slot(Tmp::T1, next(a), OpWidth::W64);
+    cx.load_slot(Tmp::T0, a, OpWidth::W64);
+    cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
     let fail = cx.bail_label();
     cx.e.load_mem(Tmp::T0, Tmp::T0, Tmp::T1, bytes, sign, fail);
-    cx.e.store_slot(d, Tmp::T0, OpWidth::W64);
+    cx.store_slot(d, Tmp::T0, OpWidth::W64);
     Ok(Flow::Next)
 }
 
@@ -231,9 +231,9 @@ pub(super) fn store<E: Emitter>(
             return host_access(cx, host_mem::jit_store_mem as *const () as usize, a, s);
         }
     };
-    cx.e.load_slot(Tmp::T0, a, OpWidth::W64);
-    cx.e.load_slot(Tmp::T1, next(a), OpWidth::W64);
-    cx.e.load_slot(Tmp::T2, s, OpWidth::W64);
+    cx.load_slot(Tmp::T0, a, OpWidth::W64);
+    cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
+    cx.load_slot(Tmp::T2, s, OpWidth::W64);
     let fail = cx.bail_label();
     cx.e.store_mem(Tmp::T0, Tmp::T1, Tmp::T2, bytes, fail);
     Ok(Flow::Next)
@@ -267,7 +267,7 @@ pub(super) fn alloc<E: Emitter>(
     let w = size.width().map_or(Ok(OpWidth::W64), |b| cx.width(b))?;
     cx.load(size, Tmp::T0, w);
     let d = cx.layout.mem_write_slot(dst.index);
-    cx.e.call_host(
+    cx.call_host(
         host_mem::jit_alloc as *const () as usize,
         &[
             Arg::Mem,
@@ -283,7 +283,7 @@ pub(super) fn free<E: Emitter>(cx: &mut Ctx<E>, r: &Reg<MemRegT>) -> Result<Flow
     let a = addr_slot(cx, &RegOrConstant::Reg(r.clone()));
     // interpreter panics on unset
     load_block_checked(cx, a, Tmp::T0);
-    cx.e.call_host(
+    cx.call_host(
         host_mem::jit_free as *const () as usize,
         &[Arg::Mem, Arg::Frame, Arg::Imm(a.0 as u64)],
     );

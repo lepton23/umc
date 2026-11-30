@@ -37,6 +37,11 @@ pub(super) fn r64(t: Tmp) -> AsmRegister64 {
         Tmp::T0 => rax,
         Tmp::T1 => rcx,
         Tmp::T2 => rdx,
+        Tmp::H0 => r8,
+        Tmp::H1 => r9,
+        Tmp::H2 => r13,
+        Tmp::H3 => r14,
+        Tmp::H4 => r15,
     }
 }
 
@@ -45,6 +50,11 @@ pub(super) fn r32(t: Tmp) -> AsmRegister32 {
         Tmp::T0 => eax,
         Tmp::T1 => ecx,
         Tmp::T2 => edx,
+        Tmp::H0 => r8d,
+        Tmp::H1 => r9d,
+        Tmp::H2 => r13d,
+        Tmp::H3 => r14d,
+        Tmp::H4 => r15d,
     }
 }
 
@@ -53,6 +63,11 @@ pub(super) fn reg16(t: Tmp) -> AsmRegister16 {
         Tmp::T0 => ax,
         Tmp::T1 => cx,
         Tmp::T2 => dx,
+        Tmp::H0 => r8w,
+        Tmp::H1 => r9w,
+        Tmp::H2 => r13w,
+        Tmp::H3 => r14w,
+        Tmp::H4 => r15w,
     }
 }
 
@@ -61,6 +76,11 @@ pub(super) fn reg8(t: Tmp) -> AsmRegister8 {
         Tmp::T0 => al,
         Tmp::T1 => cl,
         Tmp::T2 => dl,
+        Tmp::H0 => r8b,
+        Tmp::H1 => r9b,
+        Tmp::H2 => r13b,
+        Tmp::H3 => r14b,
+        Tmp::H4 => r15b,
     }
 }
 
@@ -131,11 +151,13 @@ impl CoreEmitter for X86Emitter {
 
     /// ABI aware methods
     fn trampoline(&mut self) {
-        // push stack frame & membase then mov args in from ARGS then JMP to arg 3
+        // push stack frame & membase, then non-callee-saved cache (home) regs, then mov args in from ARGS then JMP to arg 3
+        // 5 pushes means that stack remains 16-aligned so no need to adjust rsp
         record(&mut self.error, self.asm.push(FRAME_BASE));
         record(&mut self.error, self.asm.push(MEM_BASE));
-        // entry rsp is 8 mod 16, two pushes leave it there, realign so host calls see 16
-        record(&mut self.error, self.asm.sub(rsp, 8));
+        record(&mut self.error, self.asm.push(r13));
+        record(&mut self.error, self.asm.push(r14));
+        record(&mut self.error, self.asm.push(r15));
         record(&mut self.error, self.asm.mov(FRAME_BASE, ARGS[0]));
         record(&mut self.error, self.asm.mov(MEM_BASE, ARGS[1]));
         record(&mut self.error, self.asm.jmp(ARGS[2]));
@@ -150,9 +172,11 @@ impl CoreEmitter for X86Emitter {
         self.load_slot(Tmp::T0, slot, OpWidth::W64);
         self.exit_stub();
     }
-    // pop stack & mem base then return
+    // pop stack & mem base & non-callee-saved home regs then return
     fn exit_stub(&mut self) {
-        record(&mut self.error, self.asm.add(rsp, 8));
+        record(&mut self.error, self.asm.pop(r15));
+        record(&mut self.error, self.asm.pop(r14));
+        record(&mut self.error, self.asm.pop(r13));
         record(&mut self.error, self.asm.pop(MEM_BASE));
         record(&mut self.error, self.asm.pop(FRAME_BASE));
         record(&mut self.error, self.asm.ret());

@@ -38,6 +38,10 @@ struct Ctx<'a, E: Emitter> {
     table: Table,
     // out-of-line BlockExit::Interpret stubs, emitted after main code
     bails: Vec<(Label, usize)>,
+    // which slot each home reg mirrors
+    homes: [Option<(FrameSlot, OpWidth)>; 5],
+    // round robin victim
+    next_home: usize,
     // instruction currently being lowered
     pc: usize,
     entry: usize,
@@ -50,6 +54,8 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             layout,
             table,
             bails: Vec::new(),
+            homes: [None; 5],
+            next_home: 0,
             pc,
             entry: pc,
         }
@@ -101,6 +107,67 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         Ok(Lowered {
             code: self.e.finish().map_err(CompileError::Emit)?,
         })
+    }
+
+    // wrapper functions for storing to slots to work with cache
+    fn load_slot(&mut self, t: Tmp, slot: FrameSlot, w: OpWidth) {
+        if let Some(h) = self.home_of(slot, w) {
+            self.e.mov_rr(t, h, w);
+        } else {
+            self.e.load_slot(t, slot, w);
+            self.bind(slot, t, w);
+        }
+    }
+    fn store_slot(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
+        self.invalidate(slot);
+        self.e.store_slot(slot, t, w);
+    }
+    fn fstore_slot(&mut self, slot: FrameSlot, f: FTmp, w: OpWidth) {
+        self.invalidate(slot);
+        self.e.fstore_slot(slot, t, w);
+    }
+    // host calls clobber caller-saved homes (r8 / r9, all of arm x11-15)
+    // adn they can also write any slot through Arg::Frame
+    // so clear cache
+    fn call_host(&mut self, f: usize, args: &[Arg]) {
+        self.clear();
+        self.e.call_host(f, args);
+    }
+
+    fn home_of(&mut self, slot: FrameSlot, w: OpWidth) -> Option<Tmp> {
+        for (i, home) in &mut self.homes.iter().enumerate() {
+            if matches!(h, Some((s, _)) if *s == slot) {
+                // both slot and width match returns home Tmp
+                // or if stored slot is W64 and check is for W32, since the bottom 32 bits will be the same
+                if matches!(h, Some((_, h_w)) if *h_w == w)
+                    || (matches!(h, Some((_, h_w)) if *h_w == OpWidth::W64) && w == OpWidth::W32)
+                {
+                    return Some(home_from_idx(i));
+                }
+                // width mismatch should drop entry
+                *h == None;
+            }
+        }
+        None
+    }
+
+    fn bind(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
+        self.invalidate(slot);
+        self.homes[self.next_home] = Some((slot, w));
+        self.e.mov_rr(home_from_idx(self.next_home), t, w);
+        self.next_home = (self.next_home + 1) % 5;
+    }
+
+    fn invalidate(&mut self, slot: FrameSlot) {
+        for h in &mut self.homes {
+            if matches!(h, Some((s, _)) if *s == slot) {
+                *h == None;
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.homes = [None; 5];
     }
 }
 

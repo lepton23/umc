@@ -13,6 +13,9 @@ const _: () = assert!(size_of::<crate::vm::memory::safe::BlockEntry>() == 16);
 // inline loads must agree with Serializable's from_le_bytes
 const _: () = assert!(cfg!(target_endian = "little"));
 
+// Home registers will be used to cache values between blocks to avoid unnecessary loads
+pub const HOMES: [Tmp; 5] = [Tmp::H0, Tmp::H1, Tmp::H2, Tmp::H3, Tmp::H4];
+
 #[cfg(target_arch = "aarch64")]
 pub type NativeEmitter = aarch64::ArmEmitter;
 
@@ -24,6 +27,11 @@ pub enum Tmp {
     T0,
     T1,
     T2,
+    H0,
+    H1,
+    H2,
+    H3,
+    H4,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FTmp {
@@ -97,6 +105,17 @@ pub enum Arg {
     Imm(u64),
     Frame, // frame base
     Mem,   // memory manager passed to block
+}
+
+pub fn home_from_idx(idx: usize) -> Tmp {
+    match idx {
+        0 => Tmp::H0,
+        1 => Tmp::H1,
+        2 => Tmp::H2,
+        3 => Tmp::H3,
+        4 => Tmp::H4,
+        _ => panic!("Only 5 home/cache registers are supported"),
+    }
 }
 
 /// block structure, ABI, host calls
@@ -179,11 +198,12 @@ pub trait FloatEmitter {
     fn fload_slot(&mut self, dst: FTmp, slot: FrameSlot, w: OpWidth);
     fn fstore_slot(&mut self, slot: FrameSlot, src: FTmp, w: OpWidth);
 
+    // raw IEEE bits, f32 in low 32
+    fn fmov_imm(&mut self, dst: FTmp, bits: u64, w: OpWidth);
+
     // dst = sqrt(dst)
     fn fsqrt(&mut self, dst: FTmp, w: OpWidth);
 
-    // raw IEEE bits, f32 in low 32
-    fn fmov_imm(&mut self, dst: FTmp, bits: u64, w: OpWidth);
     // dst = dst op rhs
     fn falu(&mut self, op: FAluOp, dst: FTmp, rhs: FTmp, w: OpWidth);
     fn fset_cmp(&mut self, dst: Tmp, cond: CmpCond, lhs: FTmp, rhs: FTmp, w: OpWidth);

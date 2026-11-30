@@ -104,11 +104,18 @@ impl<E: Emitter> Ctx<'_, E> {
 
     pub(super) fn load_reg<RT: JitReg>(&mut self, r: &Reg<RT>, t: Tmp, w: OpWidth) {
         let slot = self.layout.read_slot(RT::key(r));
-        self.e.load_slot(t, slot, w);
+        match self.home_of(slot, w) {
+            Some(h) => self.e.mov_rr(t, h, w),
+            None => {
+                self.load_slot(t, slot, w);
+                self.bind(slot, t, w);
+            }
+        }
     }
 
     pub(super) fn store<RT: JitReg>(&mut self, dst: &Reg<RT>, t: Tmp, w: OpWidth) {
         let slot = self.layout.write_slot(RT::key(dst));
-        self.e.store_slot(slot, t, w);
+        self.store_slot(slot, t, w);
+        self.bind(slot, t, w);
     }
 }

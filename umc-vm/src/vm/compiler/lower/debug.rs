@@ -15,7 +15,7 @@ pub(super) fn dbg_unsigned<E: Emitter>(
 ) -> Result<Flow, CompileError> {
     let w = cx.width(r.width)?;
     cx.load_reg(r, Tmp::T0, w);
-    cx.e.call_host(
+    cx.call_host(
         jit_dbg_unsigned as *const () as usize,
         &[
             Arg::Tmp(Tmp::T0),
@@ -32,7 +32,7 @@ pub(super) fn dbg_signed<E: Emitter>(
 ) -> Result<Flow, CompileError> {
     let w = cx.width(r.width)?;
     cx.load_reg(r, Tmp::T0, w);
-    cx.e.call_host(
+    cx.call_host(
         jit_dbg_signed as *const () as usize,
         &[
             Arg::Tmp(Tmp::T0),
@@ -49,7 +49,7 @@ pub(super) fn dbg_float<E: Emitter>(
 ) -> Result<Flow, CompileError> {
     let w = cx.width(r.width)?;
     cx.load_reg(r, Tmp::T0, w);
-    cx.e.call_host(
+    cx.call_host(
         jit_dbg_float as *const () as usize,
         &[
             Arg::Tmp(Tmp::T0),
@@ -65,7 +65,7 @@ pub(super) fn dbg_instr<E: Emitter>(
     r: &Reg<InstrRegT>,
 ) -> Result<Flow, CompileError> {
     cx.load_reg(r, Tmp::T0, OpWidth::W64);
-    cx.e.call_host(
+    cx.call_host(
         jit_dbg_instr as *const () as usize,
         &[Arg::Tmp(Tmp::T0), Arg::Imm(r.index as u64)],
     );
@@ -74,7 +74,7 @@ pub(super) fn dbg_instr<E: Emitter>(
 
 pub(super) fn dbg_mem<E: Emitter>(cx: &mut Ctx<E>, r: &Reg<MemRegT>) -> Result<Flow, CompileError> {
     cx.load_reg(r, Tmp::T0, OpWidth::W64);
-    cx.e.call_host(
+    cx.call_host(
         jit_dbg_mem as *const () as usize,
         &[Arg::Tmp(Tmp::T0), Arg::Imm(r.index as u64)],
     );
