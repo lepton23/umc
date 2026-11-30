@@ -176,6 +176,16 @@ impl VirtualMachine {
                     println!("\tBlock at {i} blacklisted for reason: {s}");
                 }
             }
+            println!("\nInstruction counts:");
+            let mut counts = std::collections::BTreeMap::new();
+            for instr in &self.program {
+                let s = instr.to_string();
+                let op = s.split_whitespace().next().unwrap_or("?").to_owned();
+                *counts.entry(op).or_insert(0usize) += 1;
+            }
+            for (op, n) in &counts {
+                println!("\t{op}: {n}");
+            }
         }
     }
 
