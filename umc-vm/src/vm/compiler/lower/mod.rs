@@ -241,11 +241,18 @@ pub(crate) fn lower_block<E: Emitter>(
     }
     let mut cx = Ctx::<E>::new(range.start, layout, table);
 
-    for pc in range.clone() {
+    let mut pc = range.start;
+    while pc < range.end {
         cx.pc = pc;
+        let fused = mem::gep(&mut cx, &program[pc..range.end])?;
+        if fused > 0 {
+            pc += fused;
+            continue;
+        }
         if let Flow::End = lower_instr(&mut cx, &program[pc])? {
             return cx.finish();
         }
+        pc += 1;
     }
 
     // fallthrough exit at end of block

@@ -3,8 +3,11 @@
 
 use umc_model::{
     RegWidth,
-    instructions::{AnySingleReg, BinaryCondition, OffsetOp},
-    reg_model::{MemRegT, Reg, RegOrConstant, UnsignedRegT},
+    instructions::{
+        AddParams, AnyConsistentNumOp, AnySingleReg, BinaryCondition, ConsistentOp, Instruction,
+        OffsetOp, ResizeCast, SimpleCast,
+    },
+    reg_model::{MemRegT, Reg, RegOrConstant, SignedRegT, UnsignedRegT},
 };
 
 use crate::vm::compiler::{
@@ -112,27 +115,109 @@ pub(super) fn add<E: Emitter>(
 ) -> Result<Flow, CompileError> {
     let a = addr_slot(cx, base);
     load_block_checked(cx, a, Tmp::T0);
-    cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
     address::load_offset(cx, offset, Tmp::T2)?;
+    add_offset(cx, a, dst, Tmp::T2);
+    Ok(Flow::Next)
+}
 
+/// dst = (block in T0, a's offset + idx), T0 must hold a's checked block
+fn add_offset<E: Emitter>(cx: &mut Ctx<E>, a: FrameSlot, dst: &Reg<MemRegT>, idx: Tmp) {
+    cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
     cx.e.alu(
         AluOp::Add,
-        Tmp::T0,
         Tmp::T1,
-        Src::Tmp(Tmp::T2),
+        Tmp::T1,
+        Src::Tmp(idx),
         OpWidth::W64,
         Signedness::Unsigned,
     );
-
     let d = cx.layout.mem_write_slot(dst.index);
     let had_view = cx.view.contains(&a);
-    cx.store_slot(next(d), Tmp::T0, OpWidth::W64);
-    // d may equal a, block is unchanged either way
-    cx.load_slot(Tmp::T0, a, OpWidth::W64);
-    cx.store_slot(d, Tmp::T0, OpWidth::W64);
+    cx.store_slot(next(d), Tmp::T1, OpWidth::W64);
+    // d == a already holds the block
+    if d != a {
+        cx.store_slot(d, Tmp::T0, OpWidth::W64);
+    }
     alias_view(cx, had_view, d);
+}
 
-    Ok(Flow::Next)
+/// frontend GEP shape: [cast i64:t1, iN:r] [mul i64:t2, i64:t1, #s] add m:d, m:b, i64:t2
+/// lowered as one op so the index stays in T2 and the block is loaded once
+/// temps are still stored since nothing proves they are dead, but not cached in homes
+/// returns how many instructions were consumed, 0 if rest doesn't start with the shape
+pub(super) fn gep<E: Emitter>(
+    cx: &mut Ctx<E>,
+    rest: &[Instruction],
+) -> Result<usize, CompileError> {
+    let mut n = 0;
+    let cast = match rest.first() {
+        Some(Instruction::Cast(SimpleCast::Resize(ResizeCast::Signed(t, s))))
+            if t.width == 64 && matches!(s, RegOrConstant::Reg(_)) =>
+        {
+            n += 1;
+            Some((t, s))
+        }
+        _ => None,
+    };
+    let mul = match rest.get(n) {
+        Some(Instruction::Mul(AnyConsistentNumOp::SignedInt(ConsistentOp::Single(
+            t,
+            RegOrConstant::Reg(x),
+            RegOrConstant::Const(s),
+        )))) if t.width == 64 && x.width == 64 && cast.is_none_or(|(t1, _)| t1 == x) => {
+            n += 1;
+            Some((t, x, *s))
+        }
+        _ => None,
+    };
+    let Some(Instruction::Add(AddParams::MemAddress(
+        dst,
+        base,
+        OffsetOp::Signed(RegOrConstant::Reg(off)),
+    ))) = rest.get(n)
+    else {
+        return Ok(0);
+    };
+    let last = mul.map(|(t, ..)| t).or(cast.map(|(t, _)| t));
+    if last != Some(off) {
+        return Ok(0);
+    }
+
+    let a = addr_slot(cx, base);
+    // bails before anything is written, at the first instruction, so the interpreter reruns all of it
+    load_block_checked(cx, a, Tmp::T0);
+    match (cast, mul) {
+        // same as cast::int_to_int
+        (Some((t1, s)), _) => {
+            let sw = cx.width(s.width().unwrap_or(64))?;
+            cx.load(s, Tmp::T2, sw);
+            if sw == OpWidth::W32 {
+                cx.e.sign_extend(Tmp::T2, 32, OpWidth::W64);
+            }
+            store_temp(cx, t1);
+        }
+        (None, Some((_, x, _))) => cx.load_reg(x, Tmp::T2, OpWidth::W64),
+        (None, None) => unreachable!("last is Some"),
+    }
+    if let Some((t2, _, s)) = mul {
+        cx.e.alu(
+            AluOp::Mul,
+            Tmp::T2,
+            Tmp::T2,
+            Src::Imm(s as u64),
+            OpWidth::W64,
+            Signedness::Signed,
+        );
+        store_temp(cx, t2);
+    }
+    add_offset(cx, a, dst, Tmp::T2);
+    Ok(n + 1)
+}
+
+/// write T2 to a GEP temp without taking a home, it is almost never read again
+fn store_temp<E: Emitter>(cx: &mut Ctx<E>, t: &Reg<SignedRegT>) {
+    let slot = cx.layout.write_slot(JitReg::key(t));
+    cx.store_slot(slot, Tmp::T2, OpWidth::W64);
 }
 
 pub(super) fn compare<E: Emitter>(

@@ -606,6 +606,43 @@ mod tests {
     }
 
     #[test]
+    fn fused_gep_matches_unfused_semantics() {
+        const PROG: &str = "
+            alloc m:0, #64
+            mov i32:2, #-3
+            mov i64:9, #2
+            add m:0, m:0, #32
+            cast i64:1, i32:2
+            mul i64:3, i64:1, #8
+            add m:1, m:0, i64:3
+            store m:1, u64:5
+            mul i64:4, i64:9, #4
+            add m:2, m:0, i64:4
+            store m:2, u32:6
+            cast i64:10, i32:2
+            mul i64:10, i64:10, #8
+            add m:0, m:0, i64:10
+            load u64:7, m:0
+        ";
+        let prog = assemble_prog(PROG).unwrap().instructions;
+        let (exit, state, mem) = run_on_mem(&prog, |st| {
+            UIntWidth::store_u64(u64_reg(5), st, 0xDEAD_BEEF_CAFE);
+            UIntWidth::store_u64(unsigned(6, 32), st, 0x1234_5678);
+        });
+        assert_eq!(exit, BlockExit::Goto(prog.len()));
+        // temps are still written for anything that reads them later
+        assert_eq!(geti(&state, 1, 64), -3);
+        assert_eq!(geti(&state, 3, 64), -24);
+        assert_eq!(geti(&state, 4, 64), 8);
+        assert_eq!(geti(&state, 10, 64), -24);
+        // m:1 = 32 - 24, m:2 = 32 + 8, m:0 moved onto m:1 in place
+        let at = |off| mem.load_prim::<u64>(&SafeAddress::from_parts(0, off)).unwrap();
+        assert_eq!(at(8), 0xDEAD_BEEF_CAFE);
+        assert_eq!(at(40) as u32, 0x1234_5678);
+        assert_eq!(get(&state, 7), 0xDEAD_BEEF_CAFE);
+    }
+
+    #[test]
     fn inline_access_bails_on_bad_address() {
         let cases = [
             // reads past end
@@ -639,6 +676,14 @@ mod tests {
             ),
             // unset register is the NULL block
             ("store m:3, u64:1\n", 0),
+            // fused GEP bails at its first instruction, before writing temps
+            (
+                "cast i64:1, i32:2
+                mul i64:3, i64:1, #8
+                add m:1, m:3, i64:3
+                ",
+                0,
+            ),
             // cached view of a block must not survive a free
             (
                 "alloc m:0, #8

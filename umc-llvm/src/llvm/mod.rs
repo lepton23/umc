@@ -929,7 +929,8 @@ impl<'m> Tx<'m> {
                 V::I(RegOrConstant::Reg(r)) => {
                     let mut ix = V::I(RegOrConstant::Reg(r.clone()));
                     // if narrower than 64bit resize to 64bit
-                    if r.width != 64 {
+                    // unscaled index goes straight in, signed offset operands are already read as i64
+                    if r.width != 64 && scale != 1 {
                         let t = self.tmp(('i', 64));
                         self.out
                             .push(Instruction::Cast(SimpleCast::Resize(ResizeCast::Signed(

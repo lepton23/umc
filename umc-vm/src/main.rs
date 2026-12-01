@@ -6,8 +6,8 @@ use clap::Parser;
 use umc_model::Program;
 use umc_model::binary::decode;
 
-use umc_vm::vm::VMOptions;
 use umc_vm::vm::VirtualMachine;
+use umc_vm::vm::{DEFAULT_THRESHOLD, VMOptions};
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -18,6 +18,10 @@ struct Args {
     /// Turn verbose mode on
     #[arg(short, long)]
     verbose: bool,
+
+    /// JIT threshold for compilation
+    #[arg(short, long, default_value_t = DEFAULT_THRESHOLD)]
+    threshold: u32,
 
     /// turn jit utilisation info on
     #[arg(short, long)]
@@ -67,7 +71,7 @@ fn main() {
 
     let options = VMOptions {
         verbose: args.verbose,
-        jit_threshold: umc_vm::vm::DEFAULT_THRESHOLD,
+        jit_threshold: args.threshold,
         jit_util: args.util,
     };
     println!("Executing program");
