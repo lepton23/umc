@@ -25,6 +25,11 @@ pub(crate) struct Lowered {
     pub code: Vec<u8>,
 }
 
+// mem view lives in homes VIEW_HOME.. (H3 / H4)
+const VIEW_HOME: usize = 3;
+const VIEW_PTR: Tmp = Tmp::H3;
+const VIEW_LEN: Tmp = Tmp::H4;
+
 /// whether the block carries on after an instruction
 enum Flow {
     Next,
@@ -44,6 +49,9 @@ struct Ctx<'a, E: Emitter> {
     // round robin victims
     next_home: usize,
     next_fhome: usize,
+    // block slots whose data ptr / len sit in VIEW_PTR / VIEW_LEN, all holding the same block
+    // valid until one is stored to or a host call runs (alloc / free can move or shrink blocks)
+    view: Vec<FrameSlot>,
     // instruction currently being lowered
     pc: usize,
     entry: usize,
@@ -60,6 +68,7 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             fhomes: [None; 5],
             next_home: 0,
             next_fhome: 0,
+            view: Vec::new(),
             pc,
             entry: pc,
         }
@@ -132,6 +141,7 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     }
     fn store_slot(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
         self.invalidate(slot);
+        self.view.retain(|s| *s != slot);
         self.e.store_slot(slot, t, w);
     }
     fn fstore_slot(&mut self, slot: FrameSlot, f: FTmp, w: OpWidth) {
@@ -181,9 +191,15 @@ impl<'a, E: Emitter> Ctx<'a, E> {
 
     fn bind(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
         self.invalidate(slot);
-        self.homes[self.next_home] = Some((slot, w));
-        self.e.mov_rr(home_from_idx(self.next_home), t, w);
-        self.next_home = (self.next_home + 1) % 5;
+        // the last two homes belong to the mem view while it is live
+        let i = if self.view.is_empty() {
+            self.next_home
+        } else {
+            self.next_home % VIEW_HOME
+        };
+        self.homes[i] = Some((slot, w));
+        self.e.mov_rr(home_from_idx(i), t, w);
+        self.next_home = (i + 1) % 5;
     }
     fn fbind(&mut self, slot: FrameSlot, f: FTmp, w: OpWidth) {
         self.finvalidate(slot);
@@ -208,6 +224,7 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     }
 
     fn clear(&mut self) {
+        self.view.clear();
         self.homes = [None; 5];
         self.fhomes = [None; 5];
     }

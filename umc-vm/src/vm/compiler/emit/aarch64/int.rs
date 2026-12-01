@@ -64,12 +64,29 @@ impl ArmEmitter {
 }
 
 impl ArmEmitter {
-    /// SCRATCH = data ptr of block, branches to fail unless offset + bytes <= block len
-    fn mem_entry(&mut self, block: Tmp, offset: Tmp, bytes: u8, fail: Label) {
+    /// branches to fail unless offset + bytes <= len
+    fn mem_bounds(&mut self, len: Tmp, offset: Tmp, bytes: u8, fail: Label) {
         let st = &mut self.labels[fail.0 as usize];
         st.referenced = true;
         let dl = st.dl;
-        let (b, o) = (reg(block), reg(offset));
+        let (n, o) = (reg(len), reg(offset));
+        arm!(self.ops
+            // offset < len first so offset + bytes can't wrap
+            ; cmp X(o), X(n)
+            ; b.hs =>dl
+            ; add XSP(STAGE[0]), XSP(o), #bytes as u32
+            ; cmp X(STAGE[0]), X(n)
+            ; b.hi =>dl
+        );
+    }
+}
+
+impl IntEmitter for ArmEmitter {
+    fn mem_view(&mut self, block: Tmp, ptr: Tmp, len: Tmp, fail: Label) {
+        let st = &mut self.labels[fail.0 as usize];
+        st.referenced = true;
+        let dl = st.dl;
+        let (b, p, n) = (reg(block), reg(ptr), reg(len));
         arm!(self.ops
             // NULL block is u64::MAX so it fails here too
             ; ldr X(SCRATCH), [X(MEM_BASE), #TABLE_LEN_OFF]
@@ -77,48 +94,40 @@ impl ArmEmitter {
             ; b.hs =>dl
             ; ldr X(SCRATCH), [X(MEM_BASE), #TABLE_PTR_OFF]
             ; add X(SCRATCH), X(SCRATCH), X(b), LSL #4
-            ; ldr X(SCRATCH2), [X(SCRATCH), #8]
-            // offset < len first so offset + bytes can't wrap
-            ; cmp X(o), X(SCRATCH2)
-            ; b.hs =>dl
-            ; add XSP(STAGE[0]), XSP(o), #bytes as u32
-            ; cmp X(STAGE[0]), X(SCRATCH2)
-            ; b.hi =>dl
-            ; ldr X(SCRATCH), [X(SCRATCH)]
+            // entry is { ptr, len }
+            ; ldp X(p), X(n), [X(SCRATCH)]
         );
     }
-}
-
-impl IntEmitter for ArmEmitter {
     fn load_mem(
         &mut self,
         dst: Tmp,
-        block: Tmp,
+        ptr: Tmp,
+        len: Tmp,
         offset: Tmp,
         bytes: u8,
         s: Signedness,
         fail: Label,
     ) {
-        self.mem_entry(block, offset, bytes, fail);
-        let (d, o) = (reg(dst), reg(offset));
+        self.mem_bounds(len, offset, bytes, fail);
+        let (d, p, o) = (reg(dst), reg(ptr), reg(offset));
         match (bytes, s) {
-            (1, Signedness::Unsigned) => arm!(self.ops ; ldrb W(d), [X(SCRATCH), X(o)]),
-            (2, Signedness::Unsigned) => arm!(self.ops ; ldrh W(d), [X(SCRATCH), X(o)]),
-            (4, Signedness::Unsigned) => arm!(self.ops ; ldr W(d), [X(SCRATCH), X(o)]),
-            (1, Signedness::Signed) => arm!(self.ops ; ldrsb X(d), [X(SCRATCH), X(o)]),
-            (2, Signedness::Signed) => arm!(self.ops ; ldrsh X(d), [X(SCRATCH), X(o)]),
-            (4, Signedness::Signed) => arm!(self.ops ; ldrsw X(d), [X(SCRATCH), X(o)]),
-            _ => arm!(self.ops ; ldr X(d), [X(SCRATCH), X(o)]),
+            (1, Signedness::Unsigned) => arm!(self.ops ; ldrb W(d), [X(p), X(o)]),
+            (2, Signedness::Unsigned) => arm!(self.ops ; ldrh W(d), [X(p), X(o)]),
+            (4, Signedness::Unsigned) => arm!(self.ops ; ldr W(d), [X(p), X(o)]),
+            (1, Signedness::Signed) => arm!(self.ops ; ldrsb X(d), [X(p), X(o)]),
+            (2, Signedness::Signed) => arm!(self.ops ; ldrsh X(d), [X(p), X(o)]),
+            (4, Signedness::Signed) => arm!(self.ops ; ldrsw X(d), [X(p), X(o)]),
+            _ => arm!(self.ops ; ldr X(d), [X(p), X(o)]),
         }
     }
-    fn store_mem(&mut self, block: Tmp, offset: Tmp, src: Tmp, bytes: u8, fail: Label) {
-        self.mem_entry(block, offset, bytes, fail);
-        let (v, o) = (reg(src), reg(offset));
+    fn store_mem(&mut self, ptr: Tmp, len: Tmp, offset: Tmp, src: Tmp, bytes: u8, fail: Label) {
+        self.mem_bounds(len, offset, bytes, fail);
+        let (v, p, o) = (reg(src), reg(ptr), reg(offset));
         match bytes {
-            1 => arm!(self.ops ; strb W(v), [X(SCRATCH), X(o)]),
-            2 => arm!(self.ops ; strh W(v), [X(SCRATCH), X(o)]),
-            4 => arm!(self.ops ; str W(v), [X(SCRATCH), X(o)]),
-            _ => arm!(self.ops ; str X(v), [X(SCRATCH), X(o)]),
+            1 => arm!(self.ops ; strb W(v), [X(p), X(o)]),
+            2 => arm!(self.ops ; strh W(v), [X(p), X(o)]),
+            4 => arm!(self.ops ; str W(v), [X(p), X(o)]),
+            _ => arm!(self.ops ; str X(v), [X(p), X(o)]),
         }
     }
 

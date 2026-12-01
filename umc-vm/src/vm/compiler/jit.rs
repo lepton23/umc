@@ -581,6 +581,31 @@ mod tests {
     }
 
     #[test]
+    fn mem_view_shared_through_add_and_survives_homes() {
+        // m:1 = m:0 + 8 shares m:0's view, value loads in between churn the home regs
+        const PROG: &str = "
+            alloc m:0, #16
+            store m:0, u64:0
+            add m:1, m:0, #8
+            store m:1, u64:1
+            add u64:4, u64:0, u64:1
+            add u64:5, u64:4, u64:1
+            add u64:6, u64:5, u64:0
+            load u64:2, m:1
+            load u64:3, m:0
+        ";
+        let prog = assemble_prog(PROG).unwrap().instructions;
+        let (exit, state, _) = run_on_mem(&prog, |st| {
+            UIntWidth::store_u64(u64_reg(0), st, 11);
+            UIntWidth::store_u64(u64_reg(1), st, 22);
+        });
+        assert_eq!(exit, BlockExit::Goto(prog.len()));
+        assert_eq!(get(&state, 2), 22);
+        assert_eq!(get(&state, 3), 11);
+        assert_eq!(get(&state, 6), 11 + 22 + 22 + 11);
+    }
+
+    #[test]
     fn inline_access_bails_on_bad_address() {
         let cases = [
             // reads past end
@@ -614,6 +639,25 @@ mod tests {
             ),
             // unset register is the NULL block
             ("store m:3, u64:1\n", 0),
+            // cached view of a block must not survive a free
+            (
+                "alloc m:0, #8
+                load u8:1, m:0
+                free m:0
+                load u8:2, m:0
+                ",
+                3,
+            ),
+            // or the register being pointed at a different block
+            (
+                "alloc m:0, #8
+                alloc m:1, #4
+                load u64:1, m:0
+                mov m:0, m:1
+                load u64:2, m:0
+                ",
+                4,
+            ),
         ];
         for (src, pc) in cases {
             let (exit, _) = run_block(src, &[]);

@@ -195,19 +195,23 @@ pub trait IntEmitter {
         target: Label,
     );
 
-    /// dst = bytes at (block, offset) in guest memory, zero or sign extended to 64
-    /// jumps to fail on bad block, freed block or out of bounds, clobbers block
+    /// ptr = data ptr, len = byte len of block, jumps to fail on bad or NULL block
+    /// a freed block has len 0 so its accesses fail the bounds check instead
+    fn mem_view(&mut self, block: Tmp, ptr: Tmp, len: Tmp, fail: Label);
+    /// dst = bytes at ptr + offset, zero or sign extended to 64
+    /// jumps to fail unless offset + bytes <= len
     fn load_mem(
         &mut self,
         dst: Tmp,
-        block: Tmp,
+        ptr: Tmp,
+        len: Tmp,
         offset: Tmp,
         bytes: u8,
         s: Signedness,
         fail: Label,
     );
-    /// low bytes of src to (block, offset), same checks as load_mem
-    fn store_mem(&mut self, block: Tmp, offset: Tmp, src: Tmp, bytes: u8, fail: Label);
+    /// low bytes of src to ptr + offset, same checks as load_mem
+    fn store_mem(&mut self, ptr: Tmp, len: Tmp, offset: Tmp, src: Tmp, bytes: u8, fail: Label);
 }
 
 pub trait FloatEmitter {

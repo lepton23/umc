@@ -69,43 +69,54 @@ impl X86Emitter {
 }
 
 impl X86Emitter {
-    /// SCRATCH64 = data ptr of block, jumps to fail unless offset + bytes <= block len
-    fn mem_entry(
+    fn mem_view_inner(
         &mut self,
         block: Tmp,
-        offset: Tmp,
-        bytes: u8,
+        ptr: Tmp,
+        len: Tmp,
         fail: Label,
     ) -> Result<(), IcedError> {
         let st = &mut self.labels[fail.0 as usize];
         st.referenced = true;
         let l = st.iced;
-        let (b, o, a) = (r64(block), r64(offset), &mut self.asm);
+        let (b, p, n, a) = (r64(block), r64(ptr), r64(len), &mut self.asm);
         // NULL block is u64::MAX so it fails here too
         a.cmp(b, qword_ptr(MEM_BASE + TABLE_LEN_OFF))?;
         a.jae(l)?;
-        a.shl(b, 4)?;
-        a.add(b, qword_ptr(MEM_BASE + TABLE_PTR_OFF))?;
-        // offset < len first so offset + bytes can't wrap
-        a.cmp(o, qword_ptr(b + 8))?;
-        a.jae(l)?;
-        a.lea(STAGE[0], qword_ptr(o + bytes as i32))?;
-        a.cmp(STAGE[0], qword_ptr(b + 8))?;
-        a.ja(l)?;
-        a.mov(SCRATCH64, qword_ptr(b))
+        a.mov(p, b)?;
+        a.shl(p, 4)?;
+        a.add(p, qword_ptr(MEM_BASE + TABLE_PTR_OFF))?;
+        a.mov(n, qword_ptr(p + 8))?;
+        a.mov(p, qword_ptr(p))
     }
 
+    /// jumps to fail unless offset + bytes <= len
+    fn mem_bounds(&mut self, len: Tmp, offset: Tmp, bytes: u8, fail: Label) -> Result<(), IcedError> {
+        let st = &mut self.labels[fail.0 as usize];
+        st.referenced = true;
+        let l = st.iced;
+        let (n, o, a) = (r64(len), r64(offset), &mut self.asm);
+        // offset < len first so offset + bytes can't wrap
+        a.cmp(o, n)?;
+        a.jae(l)?;
+        a.lea(STAGE[0], qword_ptr(o + bytes as i32))?;
+        a.cmp(STAGE[0], n)?;
+        a.ja(l)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn load_mem_inner(
         &mut self,
         dst: Tmp,
-        block: Tmp,
+        ptr: Tmp,
+        len: Tmp,
         offset: Tmp,
         bytes: u8,
         s: Signedness,
         fail: Label,
     ) -> Result<(), IcedError> {
-        self.mem_entry(block, offset, bytes, fail)?;
-        let m = SCRATCH64 + r64(offset);
+        self.mem_bounds(len, offset, bytes, fail)?;
+        let m = r64(ptr) + r64(offset);
         let a = &mut self.asm;
         match (bytes, s) {
             (1, Signedness::Unsigned) => a.movzx(r32(dst), byte_ptr(m)),
@@ -120,14 +131,15 @@ impl X86Emitter {
 
     fn store_mem_inner(
         &mut self,
-        block: Tmp,
+        ptr: Tmp,
+        len: Tmp,
         offset: Tmp,
         src: Tmp,
         bytes: u8,
         fail: Label,
     ) -> Result<(), IcedError> {
-        self.mem_entry(block, offset, bytes, fail)?;
-        let m = SCRATCH64 + r64(offset);
+        self.mem_bounds(len, offset, bytes, fail)?;
+        let m = r64(ptr) + r64(offset);
         let a = &mut self.asm;
         match bytes {
             1 => a.mov(byte_ptr(m), reg8(src)),
@@ -139,20 +151,25 @@ impl X86Emitter {
 }
 
 impl IntEmitter for X86Emitter {
+    fn mem_view(&mut self, block: Tmp, ptr: Tmp, len: Tmp, fail: Label) {
+        let r = self.mem_view_inner(block, ptr, len, fail);
+        record(&mut self.error, r);
+    }
     fn load_mem(
         &mut self,
         dst: Tmp,
-        block: Tmp,
+        ptr: Tmp,
+        len: Tmp,
         offset: Tmp,
         bytes: u8,
         s: Signedness,
         fail: Label,
     ) {
-        let r = self.load_mem_inner(dst, block, offset, bytes, s, fail);
+        let r = self.load_mem_inner(dst, ptr, len, offset, bytes, s, fail);
         record(&mut self.error, r);
     }
-    fn store_mem(&mut self, block: Tmp, offset: Tmp, src: Tmp, bytes: u8, fail: Label) {
-        let r = self.store_mem_inner(block, offset, src, bytes, fail);
+    fn store_mem(&mut self, ptr: Tmp, len: Tmp, offset: Tmp, src: Tmp, bytes: u8, fail: Label) {
+        let r = self.store_mem_inner(ptr, len, offset, src, bytes, fail);
         record(&mut self.error, r);
     }
 

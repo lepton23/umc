@@ -14,7 +14,7 @@ use crate::vm::compiler::{
     frame::{FrameSlot, MemKey},
     host_mem::{self, jit_load, jit_store},
     lower::{
-        Ctx, Flow, address,
+        Ctx, Flow, VIEW_HOME, VIEW_LEN, VIEW_PTR, address,
         int::{cmp_cond, store_flag},
         operand::JitReg,
     },
@@ -29,6 +29,27 @@ fn addr_slot<E: Emitter>(cx: &mut Ctx<E>, op: &RegOrConstant<MemRegT>) -> FrameS
     match op {
         RegOrConstant::Reg(r) => cx.layout.mem_read_slot(MemKey::Reg(r.index)),
         RegOrConstant::Const(label) => cx.layout.mem_read_slot(MemKey::Const(*label)),
+    }
+}
+
+/// (ptr, len) of the block in slot a, looked up once per block while a still holds it
+fn view<E: Emitter>(cx: &mut Ctx<E>, a: FrameSlot) -> (Tmp, Tmp) {
+    if !cx.view.contains(&a) {
+        cx.load_slot(Tmp::T0, a, OpWidth::W64);
+        // load_slot may have bound a into a view home, which is about to be overwritten
+        cx.view.clear();
+        cx.homes[VIEW_HOME..].fill(None);
+        let fail = cx.bail_label();
+        cx.e.mem_view(Tmp::T0, VIEW_PTR, VIEW_LEN, fail);
+        cx.view.push(a);
+    }
+    (VIEW_PTR, VIEW_LEN)
+}
+
+/// d now holds the same block as a, so it shares a's view
+fn alias_view<E: Emitter>(cx: &mut Ctx<E>, had_view: bool, d: FrameSlot) {
+    if had_view && !cx.view.contains(&d) {
+        cx.view.push(d);
     }
 }
 
@@ -75,8 +96,10 @@ pub(super) fn mov<E: Emitter>(
     cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
 
     let d = cx.layout.mem_write_slot(dst.index);
+    let had_view = cx.view.contains(&a);
     cx.store_slot(d, Tmp::T0, OpWidth::W64);
     cx.store_slot(next(d), Tmp::T1, OpWidth::W64);
+    alias_view(cx, had_view, d);
 
     Ok(Flow::Next)
 }
@@ -102,10 +125,12 @@ pub(super) fn add<E: Emitter>(
     );
 
     let d = cx.layout.mem_write_slot(dst.index);
+    let had_view = cx.view.contains(&a);
     cx.store_slot(next(d), Tmp::T0, OpWidth::W64);
     // d may equal a, block is unchanged either way
     cx.load_slot(Tmp::T0, a, OpWidth::W64);
     cx.store_slot(d, Tmp::T0, OpWidth::W64);
+    alias_view(cx, had_view, d);
 
     Ok(Flow::Next)
 }
@@ -189,10 +214,10 @@ pub(super) fn load<E: Emitter>(
             return host_access(cx, host_mem::jit_load_mem as *const () as usize, a, d);
         }
     };
-    cx.load_slot(Tmp::T0, a, OpWidth::W64);
+    let (p, n) = view(cx, a);
     cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
     let fail = cx.bail_label();
-    cx.e.load_mem(Tmp::T0, Tmp::T0, Tmp::T1, bytes, sign, fail);
+    cx.e.load_mem(Tmp::T0, p, n, Tmp::T1, bytes, sign, fail);
     cx.store_slot(d, Tmp::T0, OpWidth::W64);
     Ok(Flow::Next)
 }
@@ -231,11 +256,11 @@ pub(super) fn store<E: Emitter>(
             return host_access(cx, host_mem::jit_store_mem as *const () as usize, a, s);
         }
     };
-    cx.load_slot(Tmp::T0, a, OpWidth::W64);
+    let (p, n) = view(cx, a);
     cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
     cx.load_slot(Tmp::T2, s, OpWidth::W64);
     let fail = cx.bail_label();
-    cx.e.store_mem(Tmp::T0, Tmp::T1, Tmp::T2, bytes, fail);
+    cx.e.store_mem(p, n, Tmp::T1, Tmp::T2, bytes, fail);
     Ok(Flow::Next)
 }
 
