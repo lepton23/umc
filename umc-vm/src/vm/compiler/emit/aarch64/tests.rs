@@ -79,7 +79,11 @@ fn exit_stub_restores_bases_and_returns() {
     e.exit_stub();
     assert_eq!(
         disasm(&e.finish().unwrap()),
-        ["ldp x19, x20, [sp, #0x10]", "ldp x29, x30, [sp], #0x20", "ret"]
+        [
+            "ldp x19, x20, [sp, #0x10]",
+            "ldp x29, x30, [sp], #0x20",
+            "ret"
+        ]
     );
 }
 

@@ -218,7 +218,6 @@ mod exec {
     // emit a block, commit it to exec memory and run it on real frame
     #[test]
     fn emitted_block_runs_on_frame() {
-
         // slot2 = slot0 - slot1; exit 2 if slot0 < slot1 (signed) else exit 1
         let mut e = X86Emitter::new();
         let less = e.new_label();

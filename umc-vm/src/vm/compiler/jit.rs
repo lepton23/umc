@@ -336,7 +336,9 @@ mod tests {
         assert_eq!(jit.native_entries, 1);
         assert_eq!(jit.interpret_exits, [0, 1, 0]);
 
-        let bad = assemble_prog("add u65:0, u65:0, #1\n").unwrap().instructions;
+        let bad = assemble_prog("add u65:0, u65:0, #1\n")
+            .unwrap()
+            .instructions;
         let mut jit = NativeJit::new(bad.len());
         assert!(jit.compile_block(&bad, 0, &mut FrameLayout::new()).is_err());
         assert!(jit.blacklisted_pcs[0].is_some());
@@ -636,7 +638,10 @@ mod tests {
         assert_eq!(geti(&state, 4, 64), 8);
         assert_eq!(geti(&state, 10, 64), -24);
         // m:1 = 32 - 24, m:2 = 32 + 8, m:0 moved onto m:1 in place
-        let at = |off| mem.load_prim::<u64>(&SafeAddress::from_parts(0, off)).unwrap();
+        let at = |off| {
+            mem.load_prim::<u64>(&SafeAddress::from_parts(0, off))
+                .unwrap()
+        };
         assert_eq!(at(8), 0xDEAD_BEEF_CAFE);
         assert_eq!(at(40) as u32, 0x1234_5678);
         assert_eq!(get(&state, 7), 0xDEAD_BEEF_CAFE);

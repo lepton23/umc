@@ -8,10 +8,10 @@ use crate::vm::types::int::ArbitraryInt;
 use crate::vm::types::uint::ArbitraryUnsignedInt;
 use crate::vm::types::vector::VecValue;
 use rustc_hash::FxBuildHasher;
+use umc_model::RegIndex;
 use umc_model::reg_model::{
     FloatRegT, InstrRegT, MemRegT, Reg, RegTypeT, SignedRegT, UnsignedRegT,
 };
-use umc_model::RegIndex;
 
 pub trait StoreFor<V, RT: RegTypeT> {
     fn read(&self, k: Reg<RT>) -> Option<&V>;
@@ -402,4 +402,3 @@ impl<M: MemoryAddress> DStoreFor<SignedRegT, ArbitraryInt> for RegState<M> {
         &mut self.ias
     }
 }
-

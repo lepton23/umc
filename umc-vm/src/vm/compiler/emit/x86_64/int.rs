@@ -91,7 +91,13 @@ impl X86Emitter {
     }
 
     /// jumps to fail unless offset + bytes <= len
-    fn mem_bounds(&mut self, len: Tmp, offset: Tmp, bytes: u8, fail: Label) -> Result<(), IcedError> {
+    fn mem_bounds(
+        &mut self,
+        len: Tmp,
+        offset: Tmp,
+        bytes: u8,
+        fail: Label,
+    ) -> Result<(), IcedError> {
         let st = &mut self.labels[fail.0 as usize];
         st.referenced = true;
         let l = st.iced;

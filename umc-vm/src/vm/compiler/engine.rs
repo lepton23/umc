@@ -30,6 +30,7 @@ impl JitEngine {
     pub fn try_run(
         &mut self,
         pc: usize,
+        hot_edge: bool,
         program: &[Instruction],
         state: &mut RegState<SafeAddress>,
         memory: &mut SafeMemoryManager,
@@ -37,24 +38,42 @@ impl JitEngine {
     ) -> Option<BlockExit> {
         let idx = match self.states[pc] {
             PcState::Blacklisted => return None,
+            // reached by a forward jump or fallthrough: not a loop header, don't count
+            PcState::Cold(_) if !hot_edge => return None,
             // COLD
             PcState::Cold(n) if n < self.threshold => {
                 self.states[pc] = PcState::Cold(n + 1);
                 return None;
             }
             // HOT - NOT COMPILED
-            PcState::Cold(_) => match self.jit.compile_block(program, pc, &mut self.layout) {
-                Ok(request) => {
-                    let i = self.blocks.len() as u32;
-                    self.blocks.push(request.block);
-                    self.states[pc] = PcState::Compiled(i);
-                    i
+            PcState::Cold(_) => {
+                let t0 = std::time::Instant::now();
+                match self.jit.compile_block(program, pc, &mut self.layout) {
+                    Ok(request) => {
+                        let i = self.blocks.len() as u32;
+                        if self.jit_util {
+                            let (b, st) = (&request.block, &request.stats);
+                            // grep '^jitblock,' for csv: entry_pc,umc_instrs,code_bytes,frame_slots(cumulative),dirty_slots,compile_us
+                            println!(
+                                "jitblock,{},{},{},{},{},{}",
+                                b.entry_pc,
+                                b.covered.len(),
+                                st.code.len(),
+                                st.slots.len(),
+                                b.dirty.len(),
+                                t0.elapsed().as_micros()
+                            );
+                        }
+                        self.blocks.push(request.block);
+                        self.states[pc] = PcState::Compiled(i);
+                        i
+                    }
+                    Err(_) => {
+                        self.states[pc] = PcState::Blacklisted;
+                        return None;
+                    }
                 }
-                Err(_) => {
-                    self.states[pc] = PcState::Blacklisted;
-                    return None;
-                }
-            },
+            }
             PcState::Compiled(i) => i,
         };
         // HOT & COMPILED - natively chain through compiled blocks in one frame

@@ -135,17 +135,24 @@ impl VirtualMachine {
         let program_len = self.program.len();
         // only block leaders consult the jit: pc 0, jump targets, fallthrough after a branch,
         // and the pc after an Interpret bail. Tracked at runtime since jump targets can be registers
+        // only hot edges count toward compiling: backward branches (loop headers) and exits from
+        // compiled code (the rest of a hot loop's body). Compiled blocks still run from any leader
         #[cfg(feature = "jit")]
         let mut at_leader = true;
+        #[cfg(feature = "jit")]
+        let mut hot_edge = false;
         while self.pc < program_len {
+            #[cfg(feature = "jit")]
+            let from = self.pc;
             #[cfg(feature = "jit")]
             {
                 let mut bailed = false;
                 if at_leader {
-                    match self.try_run_jit() {
+                    match self.try_run_jit(hot_edge) {
                         // jump target is a leader, at_leader stays true
                         Some(BlockExit::Goto(next)) => {
                             self.pc = next;
+                            hot_edge = true;
                             continue;
                         }
                         // fall through to interpret this one instruction without consulting jit
@@ -160,6 +167,11 @@ impl VirtualMachine {
                 at_leader = bailed || is_control_flow(&self.program[self.pc]);
             }
             self.execute_step();
+            // only a taken backward jump lands at or before the pc it ran from
+            #[cfg(feature = "jit")]
+            {
+                hot_edge = self.pc <= from;
+            }
         }
         #[cfg(feature = "jit")]
         if self.jit.jit_util {
@@ -190,9 +202,10 @@ impl VirtualMachine {
     }
 
     #[cfg(feature = "jit")]
-    fn try_run_jit(&mut self) -> Option<BlockExit> {
+    fn try_run_jit(&mut self, hot_edge: bool) -> Option<BlockExit> {
         self.jit.try_run(
             self.pc,
+            hot_edge,
             &self.program,
             &mut self.state,
             &mut self.memory,

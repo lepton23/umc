@@ -379,6 +379,36 @@ fn jit_only_compiles_block_leaders() {
     assert_eq!(compiled, vec![2]);
 }
 
+#[cfg(feature = "jit")]
+#[test]
+fn jit_counts_only_hot_edges() {
+    // threshold 0 would compile every leader if all counted; forward-only blocks must stay cold
+    const PROG: &str = "
+        mov u64:0, #50
+        jmp .LOOP
+    .LOOP:
+        sub u64:0, u64:0, #1
+        bnz .LOOP, u64:0
+        jmp .END
+    .END:
+        mov u64:1, #7
+    ";
+    let prog = assemble_prog(PROG).unwrap();
+    let opts = VMOptions {
+        jit_threshold: 0,
+        ..VMOptions::vm_debug()
+    };
+    let mut vm = VirtualMachine::create(prog, opts).unwrap();
+    vm.execute();
+    assert_eq!(vm.inspect_uint::<u64>(1, u64::BITS), 7);
+    let compiled: Vec<usize> = (0..vm.jit.states.len())
+        .filter(|&pc| matches!(vm.jit.states[pc], compiler::engine::PcState::Compiled(_)))
+        .collect();
+    // loop header is hot via bnz; pc 0 is only ever reached at program start
+    assert!(compiled.contains(&2));
+    assert!(!compiled.contains(&0));
+}
+
 #[test]
 #[should_panic(expected = "divide by zero")]
 fn hot_div_by_zero_panics_like_interpreter() {

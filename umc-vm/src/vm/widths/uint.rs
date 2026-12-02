@@ -209,7 +209,12 @@ where
         + StorePrim<u32, UnsignedRegT>
         + StorePrim<u64, UnsignedRegT>
         + StoreFor<ArbitraryUnsignedInt, UnsignedRegT>,
-    OP: UnaryOp<bool> + UnaryOp<u8> + UnaryOp<u16> + UnaryOp<u32> + UnaryOp<u64> + UnaryOp<ArbitraryUnsignedInt>,
+    OP: UnaryOp<bool>
+        + UnaryOp<u8>
+        + UnaryOp<u16>
+        + UnaryOp<u32>
+        + UnaryOp<u64>
+        + UnaryOp<ArbitraryUnsignedInt>,
 {
     type RT = UnsignedRegT;
 
@@ -266,7 +271,12 @@ where
         + StorePrim<u32, UnsignedRegT>
         + StorePrim<u64, UnsignedRegT>
         + StoreFor<ArbitraryUnsignedInt, UnsignedRegT>,
-    OP: BinaryOp<bool> + BinaryOp<u8> + BinaryOp<u16> + BinaryOp<u32> + BinaryOp<u64> + BinaryOp<ArbitraryUnsignedInt>,
+    OP: BinaryOp<bool>
+        + BinaryOp<u8>
+        + BinaryOp<u16>
+        + BinaryOp<u32>
+        + BinaryOp<u64>
+        + BinaryOp<ArbitraryUnsignedInt>,
 {
     type RT = UnsignedRegT;
 
