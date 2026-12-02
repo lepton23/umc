@@ -254,39 +254,6 @@ for b in "${benches[@]}"; do
 done
 
 # ---- summary -------------------------------------------------------------
-printf '\nMean wall time; (Nx) = slowdown vs baseline %s; "!" = output differs. Dataset: %s\n\n' "${configs[0]}" "$dataset"
-awk -F, -v cfgs="$(IFS=,; echo "${configs[*]}")" '
-NR == 1 { next }
-{ k = $1 SUBSEP $2; mean[k] = $3; out[k] = $7
-  if (!($1 in seen)) { seen[$1] = 1; order[++n] = $1 } }
-END {
-        nc = split(cfgs, C, ",")
-        printf "%-16s", "benchmark"
-        for (i = 1; i <= nc; i++) printf "  %-20s", C[i]
-        printf "\n"
-        for (j = 1; j <= n; j++) {
-                b = order[j]; base = mean[b SUBSEP C[1]]
-                printf "%-16s", b
-                for (i = 1; i <= nc; i++) {
-                        k = b SUBSEP C[i]
-                        if (!(k in out))        cell = "-"
-                        else if (mean[k] == "") cell = out[k]
-                        else {
-                                cell = sprintf("%.4fs", mean[k])
-                                if (i > 1 && base > 0) {
-                                        r = mean[k] / base
-                                        cell = cell sprintf(" (%.2fx)", r)
-                                        lg[i] += log(r); cnt[i]++
-                                }
-                                if (out[k] == "diff") cell = cell "!"
-                        }
-                        printf "  %-20s", cell
-                }
-                printf "\n"
-        }
-        printf "%-16s  %-20s", "geomean", "1.00x"
-        for (i = 2; i <= nc; i++) printf "  %-20s", cnt[i] ? sprintf("%.2fx", exp(lg[i] / cnt[i])) : "-"
-        printf "\n"
-}' "$csv"
- 
+"$(dirname "$0")/bench-stats.sh" "$csv"
+
 printf '\nRaw results: %s\n' "$csv"
