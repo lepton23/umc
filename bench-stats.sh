@@ -49,7 +49,7 @@ END {
                         }
                         printf "  %-*s", w, cell
                 }
-                printf "\n"
+		printf "\n"
         }
         printf "%-16s  %-*s", "geomean", w, "1.00x"
         for (i = 2; i <= nc; i++) {
