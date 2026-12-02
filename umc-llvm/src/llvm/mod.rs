@@ -648,17 +648,51 @@ impl<'m> Tx<'m> {
             }
             LI::Sub(x) => op!(self, x, Instruction::Sub),
             LI::FSub(x) => op!(self, x, Instruction::Sub),
-            LI::Mul(x) => op!(self, x, Instruction::Mul),
+            LI::Mul(x) => match self.pow2(&x.operand0, &x.operand1) {
+                Some(k) => {
+                    let (d, a) = (dst(self, &x.dest), self.val(&x.operand0));
+                    self.out.push(mov(&d, a));
+                    self.shift_k(&d, k, ShiftType::LeftShift);
+                }
+                None => op!(self, x, Instruction::Mul),
+            },
             LI::FMul(x) => op!(self, x, Instruction::Mul),
-            LI::SDiv(x) => op!(self, x, Instruction::Div),
+            // sdiv rounds toward zero but ashr rounds down, so bias negatives by 2^k-1 first
+            LI::SDiv(x) => match self.pow2(&x.operand0, &x.operand1) {
+                Some(k) if k > 0 => {
+                    let bits = self.bits(&x.operand0) as u64;
+                    let (d, a) = (dst(self, &x.dest), self.val(&x.operand0));
+                    let t = self.tmp(class_of(&self.module.type_of(&x.operand0)));
+                    self.out.push(mov(&t, a.clone()));
+                    self.shift_k(&t, bits - 1, ShiftType::RightArithmeticShift); // -1 if a<0 else 0
+                    self.shift_k(&t, bits - k, ShiftType::RightLogicalShift); // 2^k-1 if a<0 else 0
+                    self.out.push(add(&d, a, t));
+                    self.shift_k(&d, k, ShiftType::RightArithmeticShift);
+                }
+                _ => op!(self, x, Instruction::Div),
+            },
             LI::FDiv(x) => op!(self, x, Instruction::Div),
             LI::SRem(x) => op!(self, x, Instruction::Mod),
             LI::FRem(x) => op!(self, x, Instruction::Mod),
             LI::And(x) => op!(self, x, Instruction::And),
             LI::Or(x) => op!(self, x, Instruction::Or),
             LI::Xor(x) => op!(self, x, Instruction::Xor),
-            LI::UDiv(x) => self.unsigned_op(&x.dest, &x.operand0, &x.operand1, Instruction::Div),
-            LI::URem(x) => self.unsigned_op(&x.dest, &x.operand0, &x.operand1, Instruction::Mod),
+            LI::UDiv(x) => match self.pow2(&x.operand0, &x.operand1) {
+                Some(k) => {
+                    let (d, a) = (dst(self, &x.dest), self.val(&x.operand0));
+                    self.out.push(mov(&d, a));
+                    self.shift_k(&d, k, ShiftType::RightLogicalShift);
+                }
+                None => self.unsigned_op(&x.dest, &x.operand0, &x.operand1, Instruction::Div),
+            },
+            LI::URem(x) => match self.pow2(&x.operand0, &x.operand1) {
+                Some(k) => {
+                    let (d, a) = (dst(self, &x.dest), self.val(&x.operand0));
+                    let mask = V::I(RegOrConstant::Const((1i64 << k) - 1));
+                    self.out.push(Instruction::And(num(&d, a, mask)));
+                }
+                None => self.unsigned_op(&x.dest, &x.operand0, &x.operand1, Instruction::Mod),
+            },
             LI::Shl(x) => self.shift(&x.dest, &x.operand0, &x.operand1, ShiftType::LeftShift),
             LI::LShr(x) => self.shift(
                 &x.dest,
@@ -832,7 +866,11 @@ impl<'m> Tx<'m> {
                 let size = RegOrConstant::Const(size_of(&x.allocated_type, self.ptr_bytes) * n);
                 self.out.push(Instruction::Alloc(d.rm(), size));
                 // entry block dominates every ret, so the slot is always allocated when freed
-                if f.basic_blocks[0].instrs.iter().any(|i| i.try_get_result() == Some(&x.dest)) {
+                if f.basic_blocks[0]
+                    .instrs
+                    .iter()
+                    .any(|i| i.try_get_result() == Some(&x.dest))
+                {
                     self.frees.push(d);
                 }
             }
@@ -896,6 +934,25 @@ impl<'m> Tx<'m> {
         let (a, b) = (self.val(a), self.val(b));
         let (a, b) = (self.as_u(a, bits), self.as_u(b, bits));
         self.via_u(&d, |t| ctor(num(t, a, b)));
+    }
+
+    /// Some(k) if `b` is a constant 2^k and `a` is 32/64-bit (the only widths the VM can shift)
+    fn pow2(&self, a: &Operand, b: &Operand) -> Option<u64> {
+        match self.val(b) {
+            V::I(RegOrConstant::Const(c))
+                if c > 0 && (c as u64).is_power_of_two() && matches!(self.bits(a), 32 | 64) =>
+            {
+                Some(c.trailing_zeros() as u64)
+            }
+            _ => None,
+        }
+    }
+
+    // shift d in place by a constant
+    fn shift_k(&mut self, d: &V, k: u64, kind: ShiftType) {
+        let size = RegOrConstant::Const(k);
+        self.out
+            .push(Instruction::Shift(ShiftParams { dst: d.any(), size }, kind));
     }
 
     // wrapper for shifts of target size & type
@@ -1122,7 +1179,8 @@ fn promotable(module: &Module, f: &Function) -> HashSet<Name> {
             _ => None,
         })
         .filter(|a| {
-            let is_a = |op: &Operand| matches!(op, Operand::LocalOperand { name, .. } if *name == a.dest);
+            let is_a =
+                |op: &Operand| matches!(op, Operand::LocalOperand { name, .. } if *name == a.dest);
             let ok = instrs()
                 .filter(|i| match i {
                     LI::Load(l) => is_a(&l.address) && l.loaded_ty == a.allocated_type,
