@@ -8,7 +8,7 @@ set -euo pipefail
 
 umc_run="${UMC_RUN:-./target/release/umc-vm}"
 progs=./progs/translated
-thresholds="0,1,2,5,10,20,50,100,500,1000"
+thresholds="0,5,10,50,100,500,1000,5000,10000,50000,100000,500000,1000000"
 runs=5
 variant=phis
 

@@ -20,6 +20,7 @@ for s in speedup.values():  # per-kernel context, recessive
 ax.plot(ts, geo, color="#257de0", linewidth=2, marker="o", markersize=5)
 ax.axhline(1, color="#666666", linewidth=1, linestyle="--")
 ax.set_xscale("symlog", linthresh=1)
+ax.set_xlim(left=0)
 ax.set_xlabel("JIT threshold (hot-edge arrivals before compiling)")
 ax.set_ylabel("Speedup over interpreter")
 ax.set_title(f"Geomean speedup over {len(speedup)} PolyBench kernels (grey: each kernel)")
