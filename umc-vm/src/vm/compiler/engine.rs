@@ -48,7 +48,7 @@ impl JitEngine {
             // HOT - NOT COMPILED
             PcState::Cold(_) => {
                 let t0 = std::time::Instant::now();
-                match self.jit.compile_block(program, pc, &mut self.layout) {
+                match self.jit.compile_block(program, pc, state, &mut self.layout) {
                     Ok(request) => {
                         let i = self.blocks.len() as u32;
                         if self.jit_util {

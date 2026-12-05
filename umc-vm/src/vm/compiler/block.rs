@@ -2,13 +2,44 @@ use std::ops::Range;
 
 use umc_model::instructions::*;
 
-pub(crate) fn scan(program: &[Instruction], entry_pc: usize) -> Range<usize> {
+use crate::vm::{
+    helper, memory::safe::SafeAddress, state::RegState, types::address::InstructionAddress,
+};
+
+pub(crate) fn scan(
+    program: &[Instruction],
+    entry_pc: usize,
+    state: &RegState<SafeAddress>,
+) -> Range<usize> {
     for i in entry_pc..program.len() {
-        if is_control_flow(&program[i]) {
+        let (control, to) = is_control_flow_pc(&program[i], state);
+        if control {
+            match to {
+                Some(addr) => {
+                    let to = addr.pc();
+                    if to >= entry_pc && to <= i {
+                        continue;
+                    }
+                }
+                None => return entry_pc..i + 1,
+            }
             return entry_pc..i + 1;
         }
     }
     return entry_pc..program.len();
+}
+
+pub(crate) fn is_control_flow_pc(
+    instr: &Instruction,
+    state: &RegState<SafeAddress>,
+) -> (bool, Option<InstructionAddress>) {
+    match instr {
+        Instruction::Bz(r, _) | Instruction::Bnz(r, _) | Instruction::Jmp(r) => {
+            return (true, Some(helper::read_iaddr(r, state)));
+        }
+        Instruction::Jal(..) => (true, None),
+        _ => return (false, None),
+    }
 }
 
 pub(crate) fn is_control_flow(instr: &Instruction) -> bool {

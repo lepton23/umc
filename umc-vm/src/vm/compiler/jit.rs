@@ -116,9 +116,10 @@ impl<E: Emitter> Compiler for Jit<E> {
         &mut self,
         program: &'p [Instruction],
         entry_pc: usize,
+        state: &RegState<SafeAddress>,
         layout: &mut FrameLayout,
     ) -> Result<CompiledRequest<'p>, CompileError> {
-        let covered = scan(program, entry_pc);
+        let covered = scan(program, entry_pc, state);
         // table entry is reset to stub before ExecPage is dropped
         match lower_block::<E>(
             program,
@@ -251,10 +252,10 @@ mod tests {
     ) -> (BlockExit, RegState<SafeAddress>, SafeMemoryManager) {
         let mut jit = NativeJit::new(program.len());
         let mut layout = FrameLayout::new();
-        let request = jit.compile_block(program, 0, &mut layout).unwrap();
         let mut state = RegState::new();
         let mut memory = SafeMemoryManager::new();
         setup(&mut state);
+        let request = jit.compile_block(program, 0, &state, &mut layout).unwrap();
         let exit = jit.execute_block(&request.block, &layout, &mut state, &mut memory, &[]);
         (exit, state, memory)
     }
@@ -264,7 +265,7 @@ mod tests {
     }
 
     fn compile_err_instrs(program: &[Instruction]) -> CompileError {
-        match NativeJit::new(program.len()).compile_block(program, 0, &mut FrameLayout::new()) {
+        match NativeJit::new(program.len()).compile_block(program, 0, &RegState::new(), &mut FrameLayout::new()) {
             Ok(_) => panic!("expected compile error"),
             Err(e) => e,
         }
@@ -329,8 +330,8 @@ mod tests {
         let program = assemble_prog(DIV_PROG).unwrap().instructions;
         let mut jit = NativeJit::new(program.len());
         let mut layout = FrameLayout::new();
-        let request = jit.compile_block(&program, 0, &mut layout).unwrap();
         let (mut state, mut memory) = (RegState::new(), SafeMemoryManager::new());
+        let request = jit.compile_block(&program, 0, &state, &mut layout).unwrap();
         // u64:1 unset so div bails at pc 1
         jit.execute_block(&request.block, &layout, &mut state, &mut memory, &[]);
         assert_eq!(jit.native_entries, 1);
@@ -340,7 +341,7 @@ mod tests {
             .unwrap()
             .instructions;
         let mut jit = NativeJit::new(bad.len());
-        assert!(jit.compile_block(&bad, 0, &mut FrameLayout::new()).is_err());
+        assert!(jit.compile_block(&bad, 0, &RegState::new(), &mut FrameLayout::new()).is_err());
         assert!(jit.blacklisted_pcs[0].is_some());
     }
 

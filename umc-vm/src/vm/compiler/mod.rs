@@ -70,6 +70,7 @@ pub trait Compiler {
         &mut self,
         program: &'p [Instruction],
         entry_pc: usize,
+        state: &RegState<SafeAddress>,
         layout: &mut FrameLayout,
     ) -> Result<CompiledRequest<'p>, CompileError>;
 
