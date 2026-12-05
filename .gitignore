@@ -5,3 +5,5 @@ docs/book/
 # Benchmark builds & results
 bench-build/
 bench-results/
+polybench-output/
+progs/translated/
