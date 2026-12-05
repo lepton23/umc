@@ -55,12 +55,38 @@ struct Ctx<'a, E: Emitter> {
     // instruction currently being lowered
     pc: usize,
     entry: usize,
+    // label for each pc in entry..end that an in-block jump lands on
+    pc_labels: Vec<Option<Label>>,
 }
 
 impl<'a, E: Emitter> Ctx<'a, E> {
-    fn new(pc: usize, layout: &'a mut FrameLayout, table: Table) -> Self {
+    fn new(program: &[Instruction], range: Range<usize>, layout: &'a mut FrameLayout, table: Table) -> Self {
+        let mut e = E::new();
+        let mut pc_labels = vec![None; range.len()];
+        let mut mark = |t: usize| {
+            if range.contains(&t) {
+                pc_labels[t - range.start].get_or_insert_with(|| e.new_label());
+            }
+        };
+        for i in range.clone() {
+            match &program[i] {
+                Instruction::Jmp(t) | Instruction::Jal(t, _) => {
+                    if let RegOrConstant::Const(t) = t {
+                        mark(*t);
+                    }
+                }
+                Instruction::Bz(t, _) | Instruction::Bnz(t, _) => {
+                    if let RegOrConstant::Const(t) = t {
+                        mark(*t);
+                    }
+                    mark(i + 1); // not-taken path
+                }
+                _ => {}
+            }
+        }
+        let pc = range.start;
         Self {
-            e: E::new(),
+            e,
             layout,
             table,
             bails: Vec::new(),
@@ -71,11 +97,26 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             view: Vec::new(),
             pc,
             entry: pc,
+            pc_labels,
         }
+    }
+
+    fn pc_label(&self, pc: usize) -> Option<Label> {
+        self.pc_labels.get(pc.checked_sub(self.entry)?).copied().flatten()
+    }
+
+    /// first pc at or after `from` that an in-block jump lands on
+    fn next_target(&self, from: usize) -> Option<usize> {
+        (from..self.entry + self.pc_labels.len()).find(|&p| self.pc_label(p).is_some())
     }
 
     /// return from compiled code, continuing at `to`
     fn exit(&mut self, to: BlockExit) {
+        if let BlockExit::Goto(pc) = to
+            && let Some(l) = self.pc_label(pc)
+        {
+            return self.e.jump(l);
+        }
         match to {
             BlockExit::Goto(pc) if pc < self.table.len => {
                 self.e
@@ -239,18 +280,30 @@ pub(crate) fn lower_block<E: Emitter>(
     if range.is_empty() {
         return Err(CompileError::EmptyBlock { pc: range.start });
     }
-    let mut cx = Ctx::<E>::new(range.start, layout, table);
+    let mut cx = Ctx::<E>::new(program, range.clone(), layout, table);
 
     let mut pc = range.start;
     while pc < range.end {
         cx.pc = pc;
-        let fused = mem::gep(&mut cx, &program[pc..range.end])?;
+        if let Some(l) = cx.pc_label(pc) {
+            // other paths land here with different home regs; cache is write-through so forgetting it is enough
+            cx.clear();
+            cx.e.bind(l);
+        }
+        // never fuse across a jump target, its label must be bound at its own pc
+        let stop = cx.next_target(pc + 1).unwrap_or(range.end);
+        let fused = mem::gep(&mut cx, &program[pc..stop])?;
         if fused > 0 {
             pc += fused;
             continue;
         }
         if let Flow::End = lower_instr(&mut cx, &program[pc])? {
-            return cx.finish();
+            // no fallthrough: code after here is only reachable through an in-block jump
+            match cx.next_target(pc + 1) {
+                Some(t) => pc = t,
+                None => return cx.finish(),
+            }
+            continue;
         }
         pc += 1;
     }

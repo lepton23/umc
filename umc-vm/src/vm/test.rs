@@ -338,6 +338,27 @@ fn hot_div_mod_loop() {
 }
 
 #[test]
+fn hot_nested_loop_mid_block_target() {
+    // inner bnz lands mid-block, so lowering must bind a label there and drop the home cache
+    const PROG: &str = "
+        mov u64:0, #50
+        mov u64:1, #0
+        mov u64:2, #0
+    .LOOP:
+        sub u64:0, u64:0, #1
+    .MID:
+        add u64:1, u64:1, u64:0
+        add u64:2, u64:2, #1
+        slt u1:0, u64:2, #3
+        bnz .MID, u1:0
+        mov u64:2, #0
+        bnz .LOOP, u64:0
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_uint::<u64>(1, u64::BITS), 3 * (0..50u64).sum::<u64>());
+}
+
+#[test]
 fn hot_mem_mov_loop() {
     // compiled `mov m, m` must copy block and offset, a decoy block 0 catches a dropped block id
     const PROG: &str = "

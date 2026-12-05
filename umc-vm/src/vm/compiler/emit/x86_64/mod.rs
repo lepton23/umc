@@ -226,9 +226,7 @@ impl CoreEmitter for X86Emitter {
         let st = &mut self.labels[target.0 as usize];
         st.referenced = true;
         let l = st.iced;
-
-        let r = self.asm.jmp(l);
-        record(&mut self.error, r);
+        record(&mut self.error, self.asm.jmp(l));
     }
 
     fn dispatch_static(&mut self, pc: u64, slot_addr: u64) {

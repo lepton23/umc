@@ -173,7 +173,7 @@ impl CoreEmitter for ArmEmitter {
         st.referenced = true;
         let dl = st.dl;
 
-        arm!(self.ops ; b =>dl)
+        arm!(self.ops ; b =>dl);
     }
 
     fn dispatch_static(&mut self, pc: u64, slot_addr: u64) {
