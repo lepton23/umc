@@ -65,7 +65,7 @@ command -v "${umc_argv[0]}" >/dev/null ||
 command -v "${wasm_argv[0]}" >/dev/null ||
         { echo "Error: Wasm runner '${wasm_argv[0]}' not found; pass -W \"runtime [args]\"" >&2; exit 1; }
 
-pin=""
+pin="taskset -c 0 "
 if [[ -n $cpu ]]; then pin="taskset -c $cpu "; fi
 
 use_wasmtime_aot=0
