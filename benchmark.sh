@@ -8,9 +8,7 @@ set -euo pipefail
 shopt -s nullglob
 
 root="$HOME/PolyBenchC-4.2.1"
-ir=./polybench-output
-progs=./progs/translated
-build=./bench-build
+dataset=""
 results_dir=./bench-results
 
 umc_run="${UMC_RUN:-./target/release/umc-vm}"
@@ -26,7 +24,7 @@ arm=0
 usage() {
         cat >&2 <<EOF
 Usage: $0 [options] [benchmark ...]
-  benchmark   base names, e.g. gemm 2mm jacobi-2d (default: every .bc in $ir/phis)
+  benchmark   base names, e.g. gemm 2mm jacobi-2d (default: every .bc in polybench-output/DATASET/phis)
   -r N        timed runs per configuration (default: $runs)
   -w N        warm-up runs per configuration (default: $warmup)
   -u "cmd"    command that runs a .umc file (default: \$UMC_RUN or "$umc_run")
@@ -35,11 +33,12 @@ Usage: $0 [options] [benchmark ...]
   -J          AOT-precompile wasm (and not include wasmtime's compile time in the timing)
   -C          skip the output-equivalence check
   -a          compile use compiled AArch64 target and run with QEMU
+  -d DATASET  MINI, SMALL, MEDIUM, LARGE or EXTRALARGE (prompts if omitted)
 EOF
         exit 1
 }
 
-while getopts ":r:w:u:W:c:JCah" opt; do
+while getopts ":r:w:u:W:c:d:JCah" opt; do
         case $opt in
                 r) runs=$OPTARG ;;
                 w) warmup=$OPTARG ;;
@@ -49,6 +48,7 @@ while getopts ":r:w:u:W:c:JCah" opt; do
                 J) precompile=1 ;;
                 C) check=0 ;;
 		a) arm=1 ;;
+                d) dataset=$OPTARG ;;
                 h) usage;;
                 :) echo "Option -$OPTARG requires an argument" >&2; usage ;;
                 \?) echo "Unknown option -$OPTARG" >&2; usage ;;
@@ -56,6 +56,19 @@ while getopts ":r:w:u:W:c:JCah" opt; do
 done
 shift $((OPTIND - 1))
 
+if [[ -z $dataset ]]; then
+        PS3="Dataset: "
+        select dataset in MINI SMALL MEDIUM LARGE EXTRALARGE; do [[ -n $dataset ]] && break; done
+        [[ -n $dataset ]] || exit 1 # EOF on stdin
+fi
+dataset=${dataset^^}
+case $dataset in
+        MINI|SMALL|MEDIUM|LARGE|EXTRALARGE) ;;
+        *) echo "Error: unknown dataset '$dataset'" >&2; usage ;;
+esac
+ir=./polybench-output/$dataset
+progs=./progs/translated/$dataset
+build=./bench-build/$dataset # per dataset so native/cwasm builds aren't reused across sizes
 
 # ---- preflight -----------------------------------------------------------
 read -ra umc_argv  <<<"$umc_run"
@@ -90,7 +103,6 @@ if (( ${#benches[@]} == 0 )); then
         exit 1
 fi
 
-dataset=$(cat "$ir/DATASET" 2>/dev/null || echo UNKNOWN)
 configs=(native-phis native-no-phis umc-phis umc-no-phis wasm-phis wasm-no-phis) # first = baseline
 
 mkdir -p "$build"/native/{phis,no-phis} "$build"/wasm/{phis,no-phis} "$build/out" "$results_dir"
