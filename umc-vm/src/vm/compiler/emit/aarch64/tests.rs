@@ -212,6 +212,24 @@ fn branch_cmp_against_zero_uses_cbz() {
 }
 
 #[test]
+fn cmov_ne_zero() {
+    let mut e = ArmEmitter::new();
+    e.cmov(
+        Tmp::T0,
+        Tmp::T1,
+        CmpCond::Ne,
+        Tmp::T2,
+        Src::Imm(0),
+        OpWidth::W32,
+        Signedness::Signed,
+    );
+    assert_eq!(
+        disasm(&e.finish().unwrap()),
+        ["cmp w2, #0x0", "csel x0, x1, x0, ne"]
+    );
+}
+
+#[test]
 fn branch_to_unbound_label_is_an_error() {
     let mut e = ArmEmitter::new();
     let l = e.new_label();

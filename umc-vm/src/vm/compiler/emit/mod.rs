@@ -185,6 +185,18 @@ pub trait IntEmitter {
     fn sign_extend(&mut self, dst: Tmp, bits: RegWidth, w: OpWidth);
 
     fn set_cmp(&mut self, dst: Tmp, cond: CmpCond, lhs: Tmp, rhs: Src, w: OpWidth, s: Signedness);
+    /// dst = src if lhs cond rhs holds, else dst is left alone (moves all 64 bits)
+    #[allow(clippy::too_many_arguments)]
+    fn cmov(
+        &mut self,
+        dst: Tmp,
+        src: Tmp,
+        cond: CmpCond,
+        lhs: Tmp,
+        rhs: Src,
+        w: OpWidth,
+        s: Signedness,
+    );
     fn branch_cmp(
         &mut self,
         cond: CmpCond,

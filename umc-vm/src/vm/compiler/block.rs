@@ -17,7 +17,10 @@ pub(crate) fn scan(
             match to {
                 Some(addr) => {
                     let to = addr.pc();
-                    if to >= entry_pc && to <= i {
+                    // backward into the block, or skipping one instruction (cmov candidate, see lower::select)
+                    let skips_one = to == i + 2
+                        && matches!(program[i], Instruction::Bz(..) | Instruction::Bnz(..));
+                    if to >= entry_pc && (to <= i || skips_one) {
                         continue;
                     }
                 }

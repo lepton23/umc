@@ -13,7 +13,7 @@ mod operand;
 use std::ops::Range;
 
 use umc_model::instructions::*;
-use umc_model::reg_model::RegOrConstant;
+use umc_model::reg_model::{RegOrConstant, SignedRegT};
 
 use crate::vm::compiler::frame::FrameSlot;
 use crate::vm::compiler::jit::Table;
@@ -60,7 +60,12 @@ struct Ctx<'a, E: Emitter> {
 }
 
 impl<'a, E: Emitter> Ctx<'a, E> {
-    fn new(program: &[Instruction], range: Range<usize>, layout: &'a mut FrameLayout, table: Table) -> Self {
+    fn new(
+        program: &[Instruction],
+        range: Range<usize>,
+        layout: &'a mut FrameLayout,
+        table: Table,
+    ) -> Self {
         let mut e = E::new();
         let mut pc_labels = vec![None; range.len()];
         let mut mark = |t: usize| {
@@ -102,7 +107,10 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     }
 
     fn pc_label(&self, pc: usize) -> Option<Label> {
-        self.pc_labels.get(pc.checked_sub(self.entry)?).copied().flatten()
+        self.pc_labels
+            .get(pc.checked_sub(self.entry)?)
+            .copied()
+            .flatten()
     }
 
     /// first pc at or after `from` that an in-block jump lands on
@@ -290,6 +298,7 @@ pub(crate) fn lower_block<E: Emitter>(
             cx.clear();
             cx.e.bind(l);
         }
+        // look ahead for gep instructions
         // never fuse across a jump target, its label must be bound at its own pc
         let stop = cx.next_target(pc + 1).unwrap_or(range.end);
         let fused = mem::gep(&mut cx, &program[pc..stop])?;
@@ -297,6 +306,14 @@ pub(crate) fn lower_block<E: Emitter>(
             pc += fused;
             continue;
         }
+        // peek ahead for select instruction patterns, it checks jump targets itself
+        // since its own bz labels the instructions it fuses
+        let fused = select(&mut cx, &program[range.clone()], pc - range.start)?;
+        if fused > 0 {
+            pc += fused;
+            continue;
+        }
+
         if let Flow::End = lower_instr(&mut cx, &program[pc])? {
             // no fallthrough: code after here is only reachable through an in-block jump
             match cx.next_target(pc + 1) {
@@ -311,6 +328,70 @@ pub(crate) fn lower_block<E: Emitter>(
     // fallthrough exit at end of block
     cx.exit(BlockExit::Goto(range.end));
     cx.finish()
+}
+
+/// branch over a single mov, lowered as a cmov:
+///   [mov d, f]       optional
+///   bz/bnz c, +2     skips just the next mov
+///   mov d, t
+/// `block` is the whole block, `at` the index of the current pc in it
+/// returns how many instructions were consumed, 0 if the shape doesn't start here
+fn select<E: Emitter>(
+    cx: &mut Ctx<E>,
+    block: &[Instruction],
+    at: usize,
+) -> Result<usize, CompileError> {
+    let rest = &block[at..];
+    let mov1 = match rest.first() {
+        Some(Instruction::Mov(MovParams::SignedInt(d, f))) => Some((d, f)),
+        _ => None,
+    };
+    let n = mov1.is_some() as usize;
+    // the mov executes on the not-taken path
+    let (cond, to, c) = match rest.get(n) {
+        Some(Instruction::Bz(to, c)) => (CmpCond::Ne, to, c),
+        Some(Instruction::Bnz(to, c)) => (CmpCond::Eq, to, c),
+        _ => return Ok(0),
+    };
+    let Some(Instruction::Mov(MovParams::SignedInt(d, t))) = rest.get(n + 1) else {
+        return Ok(0);
+    };
+    let bz = cx.pc + n;
+    if !matches!(to, RegOrConstant::Const(p) if *p == bz + 2) {
+        return Ok(0);
+    }
+    if let Some((d1, _)) = mov1 {
+        // another path reaching the bz would skip the first mov
+        if d1 != d || cx.pc_label(bz).is_some() {
+            return Ok(0);
+        }
+        // c and t must be read before the first mov overwrites d, refuse rather than reorder
+        let reads_d = |r: &RegOrConstant<SignedRegT>| matches!(r, RegOrConstant::Reg(r) if r.index == d.index);
+        if reads_d(t) || matches!(c, CompareToZero::Signed(c) if reads_d(c)) {
+            return Ok(0);
+        }
+    }
+    // the guarded mov is labelled by our bz's fallthrough, any other jump into it needs the branch
+    let mid = bz + 1;
+    let jumped_into = block.iter().any(|ins| match ins {
+        Instruction::Jmp(RegOrConstant::Const(p))
+        | Instruction::Jal(RegOrConstant::Const(p), _)
+        | Instruction::Bz(RegOrConstant::Const(p), _)
+        | Instruction::Bnz(RegOrConstant::Const(p), _) => *p == mid,
+        _ => false,
+    });
+    if jumped_into {
+        return Ok(0);
+    }
+
+    let f = mov1.map(|(_, f)| f);
+    // constant condition: leave it to branch_zero, which folds it
+    match c {
+        CompareToZero::Signed(RegOrConstant::Reg(c)) => int::select(cx, d, f, cond, c, t)?,
+        CompareToZero::Unsigned(RegOrConstant::Reg(c)) => int::select(cx, d, f, cond, c, t)?,
+        _ => return Ok(0),
+    }
+    Ok(n + 2)
 }
 
 fn lower_instr<E: Emitter>(cx: &mut Ctx<E>, instr: &Instruction) -> Result<Flow, CompileError> {

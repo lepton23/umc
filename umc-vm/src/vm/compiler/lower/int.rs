@@ -50,6 +50,29 @@ pub(super) fn mov<E: Emitter, RT: JitInt>(
     Ok(Flow::Next)
 }
 
+/// dst = c cond 0 ? t : (f, or dst's old value if no f), the fused form of lower::select
+pub(super) fn select<E: Emitter, RT: JitInt, CT: JitInt>(
+    cx: &mut Ctx<E>,
+    dst: &Reg<RT>,
+    f: Option<&RegOrConstant<RT>>,
+    cond: CmpCond,
+    c: &Reg<CT>,
+    t: &RegOrConstant<RT>,
+) -> Result<(), CompileError> {
+    let w = cx.width(dst.width)?;
+    let cw = cx.width(c.width)?;
+    // f / old dst -> T0, t -> T1, c -> T2
+    match f {
+        Some(f) => cx.load(f, Tmp::T0, w),
+        None => cx.load_reg(dst, Tmp::T0, w),
+    }
+    cx.load(t, Tmp::T1, w);
+    cx.load_reg(c, Tmp::T2, cw);
+    cx.e.cmov(Tmp::T0, Tmp::T1, cond, Tmp::T2, Src::Imm(0), cw, CT::SIGNEDNESS);
+    write_result(cx, dst, w);
+    Ok(())
+}
+
 pub(super) fn binop<E: Emitter, RT: JitInt>(
     cx: &mut Ctx<E>,
     op: AluOp,

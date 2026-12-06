@@ -460,6 +460,37 @@ impl IntEmitter for X86Emitter {
         record(&mut self.error, r);
         record(&mut self.error, a.movzx(r32(dst), d));
     }
+    fn cmov(
+        &mut self,
+        dst: Tmp,
+        src: Tmp,
+        cond: CmpCond,
+        lhs: Tmp,
+        rhs: Src,
+        w: OpWidth,
+        s: Signedness,
+    ) {
+        let r = self.cmp_flags(lhs, rhs, w);
+        record(&mut self.error, r);
+
+        let a = &mut self.asm;
+        let (d, sr) = (r64(dst), r64(src));
+        use CmpCond::*;
+        use Signedness::*;
+        let r = match (cond, s) {
+            (Eq, _) => a.cmove(d, sr),
+            (Ne, _) => a.cmovne(d, sr),
+            (Lt, Signed) => a.cmovl(d, sr),
+            (Lt, Unsigned) => a.cmovb(d, sr),
+            (Le, Signed) => a.cmovle(d, sr),
+            (Le, Unsigned) => a.cmovbe(d, sr),
+            (Gt, Signed) => a.cmovg(d, sr),
+            (Gt, Unsigned) => a.cmova(d, sr),
+            (Ge, Signed) => a.cmovge(d, sr),
+            (Ge, Unsigned) => a.cmovae(d, sr),
+        };
+        record(&mut self.error, r);
+    }
     fn branch_cmp(
         &mut self,
         cond: CmpCond,

@@ -715,4 +715,47 @@ mod tests {
             assert_eq!(exit, BlockExit::Interpret(pc), "{src}");
         }
     }
+
+    // runs src with i64:0 = 9, i64:1 = cond, returns (exit, i64:0, i64:1)
+    fn run_select(src: &str, cond: i64) -> (BlockExit, i64, i64) {
+        let (exit, st) = run_on(&assemble_prog(src).unwrap().instructions, |st| {
+            st.store_prim(Reg::<SignedRegT> { index: 0, width: 64 }, 9i64);
+            st.store_prim(Reg::<SignedRegT> { index: 1, width: 64 }, cond);
+        });
+        (exit, geti(&st, 0, 64), geti(&st, 1, 64))
+    }
+
+    // block runs on through .END since bz skipping one instruction stays in it
+    #[test]
+    fn branch_over_mov_selects() {
+        let full = "
+            mov i64:0, #1
+            bz .END, i64:1
+            mov i64:0, #2
+        .END:
+            nop
+        ";
+        assert_eq!(run_select(full, 0), (BlockExit::Goto(4), 1, 0));
+        assert_eq!(run_select(full, -5), (BlockExit::Goto(4), 2, -5));
+
+        // no default mov: old value kept, bnz flips the condition
+        let bare = "
+            bnz .END, i64:1
+            mov i64:0, #2
+        .END:
+            nop
+        ";
+        assert_eq!(run_select(bare, 0), (BlockExit::Goto(3), 2, 0));
+        assert_eq!(run_select(bare, 4), (BlockExit::Goto(3), 9, 4));
+
+        // condition is the register the first mov writes, must see the new value
+        let alias = "
+            mov i64:1, #0
+            bz .END, i64:1
+            mov i64:1, #2
+        .END:
+            nop
+        ";
+        assert_eq!(run_select(alias, 7), (BlockExit::Goto(4), 9, 0));
+    }
 }

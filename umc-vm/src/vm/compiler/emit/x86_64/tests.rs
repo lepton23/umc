@@ -193,6 +193,24 @@ fn set_cmp_unsigned_uses_below() {
 }
 
 #[test]
+fn cmov_ne_zero() {
+    let mut e = X86Emitter::new();
+    e.cmov(
+        Tmp::T0,
+        Tmp::T1,
+        CmpCond::Ne,
+        Tmp::T2,
+        Src::Imm(0),
+        OpWidth::W32,
+        Signedness::Signed,
+    );
+    assert_eq!(
+        disasm(&e.finish().unwrap()),
+        ["cmp $0,%edx", "cmovne %rcx,%rax"]
+    );
+}
+
+#[test]
 fn branch_to_unbound_label_is_an_error() {
     let mut e = X86Emitter::new();
     let l = e.new_label();

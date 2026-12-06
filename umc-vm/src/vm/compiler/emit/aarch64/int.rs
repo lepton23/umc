@@ -312,6 +312,34 @@ impl IntEmitter for ArmEmitter {
             (Ge, Unsigned) => arm!(self.ops ; cset W(d), hs),
         }
     }
+    fn cmov(
+        &mut self,
+        dst: Tmp,
+        src: Tmp,
+        cond: CmpCond,
+        lhs: Tmp,
+        rhs: Src,
+        w: OpWidth,
+        s: Signedness,
+    ) {
+        self.cmp_flags(lhs, rhs, w);
+        let (d, sr) = (reg(dst), reg(src));
+
+        use CmpCond::*;
+        use Signedness::*;
+        match (cond, s) {
+            (Eq, _) => arm!(self.ops ; csel X(d), X(sr), X(d), eq),
+            (Ne, _) => arm!(self.ops ; csel X(d), X(sr), X(d), ne),
+            (Lt, Signed) => arm!(self.ops ; csel X(d), X(sr), X(d), lt),
+            (Lt, Unsigned) => arm!(self.ops ; csel X(d), X(sr), X(d), lo),
+            (Le, Signed) => arm!(self.ops ; csel X(d), X(sr), X(d), le),
+            (Le, Unsigned) => arm!(self.ops ; csel X(d), X(sr), X(d), ls),
+            (Gt, Signed) => arm!(self.ops ; csel X(d), X(sr), X(d), gt),
+            (Gt, Unsigned) => arm!(self.ops ; csel X(d), X(sr), X(d), hi),
+            (Ge, Signed) => arm!(self.ops ; csel X(d), X(sr), X(d), ge),
+            (Ge, Unsigned) => arm!(self.ops ; csel X(d), X(sr), X(d), hs),
+        }
+    }
     fn branch_cmp(
         &mut self,
         cond: CmpCond,
