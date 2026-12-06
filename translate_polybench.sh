@@ -13,14 +13,14 @@ usage() {
         echo "Usage: $0 [-p path] [-d dataset] [-W]" >&2
         echo "  -p path      a .c file or a directory (absolute, relative to cwd, or relative to $root)" >&2
         echo "               default: every benchmark under $root" >&2
-        echo "  -d dataset   one of MINI, SMALL, MEDIUM, LARGE, EXTRALARGE (default: MEDIUM)" >&2
+        echo "  -d dataset   one of MINI, SMALL, MEDIUM, LARGE, EXTRALARGE (default: all)" >&2
         echo "  -W           skip the Wasm build" >&2
         exit 1
 }
 
 # ---- argument parsing -------------------------------------------------
 target="$root"
-dataset="MEDIUM"
+dataset=""
 build_wasm=1
 
 while getopts ":p:d:Wh" opt; do
@@ -34,12 +34,17 @@ while getopts ":p:d:Wh" opt; do
         esac
 done
 
-dataset=${dataset^^}
-dataset=${dataset%_DATASET}
-case $dataset in
-	MINI|SMALL|MEDIUM|LARGE|EXTRALARGE) ;;
-	*) echo "Error: unknown dataset '$dataset'" >&2; usage ;;
-esac
+if [[ -n $dataset ]]; then
+	dataset=${dataset^^}
+	dataset=${dataset%_DATASET}
+	case $dataset in
+		MINI|SMALL|MEDIUM|LARGE|EXTRALARGE) ;;
+		*) echo "Error: unknown dataset '$dataset'" >&2; usage ;;
+	esac
+	datasets=("$dataset")
+else
+	datasets=(MINI SMALL MEDIUM LARGE EXTRALARGE)
+fi
 
 # Allow "-p linear-algebra/blas/gemm/gemm.c" relative to the PolyBench root
 if [[ ! -e $target && -e $root/$target ]]; then
@@ -102,18 +107,19 @@ if (( build_wasm )); then
 fi
 
 # ---- main work --------------------------------------------------------
-ir=./polybench-output
-out=./progs/translated
+RUSTFLAGS="-Aunused -Adead_code" cargo build -p umc-llvm --release
+
+for dataset in "${datasets[@]}"; do
+echo "=== $dataset ===" >&2
+ir=./polybench-output/$dataset
+out=./progs/translated/$dataset
 mkdir -p "$ir"/{phis,no-phis} "$out"/{phis,no-phis}
-echo "$dataset" > "$ir/DATASET" 
 
 flags=(-O2 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops -fno-builtin -DPOLYBENCH_DUMP_ARRAYS -D${dataset}_DATASET -I "$root/utilities")
 
 # wasi-libc's <sys/resource.h> needs process clock emulation requested
 wasm_cflags=(--target="$wasm_triple" --sysroot="${sysroot_flag[@]}" -D_WASI_EMULATED_PROCESS_CLOCKS)
 wasm_ldflags=(--target="$wasm_triple" --sysroot="${sysroot_flag[@]}" -Wl,-z,stack-size=$((8 * 1024 * 1024)) -lm -lwasi-emulated-process-clocks)
-
-RUSTFLAGS="-Aunused -Adead_code" cargo build -p umc-llvm --release
 
 if (( build_wasm )); then
         mkdir -p "$ir"/wasm/{phis,no-phis} "$out"/wasm/{phis,no-phis}
@@ -130,14 +136,14 @@ for file in "${files[@]}"; do
         printf 'Translating %s\n' "$file"
 
         # ------- host IR -> UMC ---------
-        clang-19 "${flags[@]}" -emit-llvm -c "$file" -o "./polybench-output/phis/$base.bc"
-        llvm-dis-19 "./polybench-output/phis/$base.bc" -o "./polybench-output/phis/$base.ll"
+        clang-19 "${flags[@]}" -emit-llvm -c "$file" -o "$ir/phis/$base.bc"
+        llvm-dis-19 "$ir/phis/$base.bc" -o "$ir/phis/$base.ll"
 
-        opt-19 -passes='reg2mem' "./polybench-output/phis/$base.bc" -o "./polybench-output/no-phis/$base.bc"
-        llvm-dis-19 "./polybench-output/no-phis/$base.bc" -o "./polybench-output/no-phis/$base.ll"
+        opt-19 -passes='reg2mem' "$ir/phis/$base.bc" -o "$ir/no-phis/$base.bc"
+        llvm-dis-19 "$ir/no-phis/$base.bc" -o "$ir/no-phis/$base.ll"
 
-        RUSTFLAGS="-Aunused -Adead_code" cargo run -q -p umc-llvm --release -- "./polybench-output/phis/$base.bc" -o "./progs/translated/phis/$base.umc"
-        RUSTFLAGS="-Aunused -Adead_code" cargo run -q -p umc-llvm --release -- "./polybench-output/no-phis/$base.bc" -o "./progs/translated/no-phis/$base.umc"
+        RUSTFLAGS="-Aunused -Adead_code" cargo run -q -p umc-llvm --release -- "$ir/phis/$base.bc" -o "$out/phis/$base.umc"
+        RUSTFLAGS="-Aunused -Adead_code" cargo run -q -p umc-llvm --release -- "$ir/no-phis/$base.bc" -o "$out/no-phis/$base.umc"
 
         # ------- wasm32 IR -> Wasm ------
         # Same front-end flags and same reg2mem step; only the target triple differs.
@@ -155,4 +161,5 @@ for file in "${files[@]}"; do
                                 -o "$out/wasm/$v/$base.wasm"
                 done
         fi
+done
 done
