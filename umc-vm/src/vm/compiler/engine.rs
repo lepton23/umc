@@ -85,4 +85,20 @@ impl JitEngine {
             .commit(&self.layout, &self.blocks.last().unwrap().dirty, state);
         Some(exit)
     }
+
+    /// print each compiled block's pc range and the instructions lowered into it
+    pub fn print_blocks(&self, program: &[Instruction]) {
+        println!("\nCompiled Blocks:");
+        for (i, b) in self.blocks.iter().enumerate() {
+            println!(
+                "\tBlock {i}: PC {}-{} ({} instrs)",
+                b.covered.start,
+                b.covered.end.saturating_sub(1),
+                b.covered.len()
+            );
+            for pc in b.covered.clone() {
+                println!("\t\t{pc}: {}", program[pc]);
+            }
+        }
+    }
 }

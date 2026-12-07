@@ -198,6 +198,7 @@ impl VirtualMachine {
             for (op, n) in &counts {
                 println!("\t{op}: {n}");
             }
+            self.jit.print_blocks(&self.program);
         }
     }
 
