@@ -146,12 +146,16 @@ impl CoreEmitter for X86Emitter {
     }
     fn bind(&mut self, l: Label) {
         let state = &mut self.labels[l.0 as usize];
-        if state.bound {
-            set_error(&mut self.error, EmitError::RebindLabel(l));
-            return;
-        }
         state.bound = true;
-        record(&mut self.error, self.asm.set_label(&mut state.iced));
+        // iced allows one label per instruction so emit nops for when there is multiple labels at the same spot
+        let mut r = self.asm.set_label(&mut state.iced);
+        if r.is_err() {
+            r = self
+                .asm
+                .nop()
+                .and_then(|_| self.asm.set_label(&mut state.iced));
+        }
+        record(&mut self.error, r);
     }
 
     /// ABI aware methods

@@ -29,7 +29,7 @@ pub enum SlotKey {
 }
 
 // memory address operand: register or pre-inisitalised label
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
 pub enum MemKey {
     Reg(RegIndex),
     Const(u32),

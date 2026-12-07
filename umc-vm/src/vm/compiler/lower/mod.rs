@@ -10,12 +10,15 @@ mod int;
 mod mem;
 mod operand;
 
+use std::cmp::Reverse;
 use std::ops::Range;
 
+use rustc_hash::{FxHashMap, FxHashSet};
+use umc_model::RegIndex;
 use umc_model::instructions::*;
-use umc_model::reg_model::{RegOrConstant, SignedRegT};
+use umc_model::reg_model::{MemRegT, RegOrConstant, SignedRegT};
 
-use crate::vm::compiler::frame::FrameSlot;
+use crate::vm::compiler::frame::{FrameSlot, MemKey};
 use crate::vm::compiler::jit::Table;
 use crate::vm::compiler::{BlockExit, CompileError, frame::FrameLayout};
 use crate::vm::compiler::{INTERPRET_BIT, emit::*};
@@ -25,10 +28,9 @@ pub(crate) struct Lowered {
     pub code: Vec<u8>,
 }
 
-// mem view lives in homes VIEW_HOME.. (H3 / H4)
-const VIEW_HOME: usize = 3;
-const VIEW_PTR: Tmp = Tmp::H3;
-const VIEW_LEN: Tmp = Tmp::H4;
+// mem view lives in homes VIEW1_HOME.. (H1 / H2)  VIEW2_HOME.. (H3 / H4)
+const HOME_BASES: [usize; 2] = [1, 3];
+const PAIRS: [(Tmp, Tmp); 2] = [(Tmp::H1, Tmp::H2), (Tmp::H3, Tmp::H4)];
 
 /// whether the block carries on after an instruction
 enum Flow {
@@ -51,7 +53,9 @@ struct Ctx<'a, E: Emitter> {
     next_fhome: usize,
     // block slots whose data ptr / len sit in VIEW_PTR / VIEW_LEN, all holding the same block
     // valid until one is stored to or a host call runs (alloc / free can move or shrink blocks)
-    view: Vec<FrameSlot>,
+    views: [Vec<FrameSlot>; 2],
+    views_rr: usize,
+    pinned: [Option<FrameSlot>; 2], // base block slot a pair is pinned to for the whole block
     // instruction currently being lowered
     pc: usize,
     entry: usize,
@@ -99,7 +103,9 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             fhomes: [None; 5],
             next_home: 0,
             next_fhome: 0,
-            view: Vec::new(),
+            views: [const { Vec::new() }; 2],
+            views_rr: 0,
+            pinned: [None; 2],
             pc,
             entry: pc,
             pc_labels,
@@ -190,7 +196,8 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     }
     fn store_slot(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
         self.invalidate(slot);
-        self.view.retain(|s| *s != slot);
+        self.views[0].retain(|s| *s != slot);
+        self.views[1].retain(|s| *s != slot);
         self.e.store_slot(slot, t, w);
     }
     fn fstore_slot(&mut self, slot: FrameSlot, f: FTmp, w: OpWidth) {
@@ -199,10 +206,16 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     }
     // host calls clobber caller-saved homes (r8 / r9, all of arm x11-15)
     // adn they can also write any slot through Arg::Frame
-    // so clear cache
+    // alloc or free could also move or remove the block
+    // so clear cache and retain pinned mem addrs
     fn call_host(&mut self, f: usize, args: &[Arg]) {
         self.clear();
         self.e.call_host(f, args);
+        for k in 0..PAIRS.len() {
+            if self.pinned[k].is_some() {
+                self.pin(k);
+            }
+        }
     }
 
     fn home_of(&mut self, slot: FrameSlot, w: OpWidth) -> Option<Tmp> {
@@ -240,12 +253,19 @@ impl<'a, E: Emitter> Ctx<'a, E> {
 
     fn bind(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
         self.invalidate(slot);
-        // the last two homes belong to the mem view while it is live
-        let i = if self.view.is_empty() {
-            self.next_home
-        } else {
-            self.next_home % VIEW_HOME
+
+        // skip any homes owned by live views (pinned ones always are)
+        let owned = |i: usize| {
+            (0..PAIRS.len()).any(|k| {
+                !self.views[k].is_empty() && (HOME_BASES[k]..HOME_BASES[k] + 2).contains(&i)
+            })
         };
+        let mut i = self.next_home;
+        // H0 never owned so this is guaranteed to end
+        while owned(i) {
+            i = (i + 1) % 5;
+        }
+
         self.homes[i] = Some((slot, w));
         self.e.mov_rr(home_from_idx(i), t, w);
         self.next_home = (i + 1) % 5;
@@ -272,11 +292,79 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         }
     }
 
+    // GEP uses m:10+ as temporary registers but we'd like to retain the original stored addresses using pinned
     fn clear(&mut self) {
-        self.view.clear();
         self.homes = [None; 5];
         self.fhomes = [None; 5];
+        for k in 0..2 {
+            self.views[k] = self.pinned[k].into_iter().collect(); // keep base, drop aliases
+        }
     }
+
+    // define pairs of home registers as being pinned to specific cached memory addrs
+    fn pin(&mut self, k: usize) {
+        let (p, n) = PAIRS[k];
+        let b = self.pinned[k].unwrap();
+        let skip = self.e.new_label();
+        self.e.mov_imm(n, 0, OpWidth::W64); // len 0 if the view fails
+        self.e.load_slot(p, b, OpWidth::W64); // raw emitter load: dont bind a home
+        self.e.mem_view(p, p, n, skip); // block reg == ptr reg is fine on both emitters
+        self.e.bind(skip);
+        self.views[k] = vec![b];
+    }
+}
+
+/// locate invariate bases used in llvm GEP loops and cache for quick access
+/// address operands never written in range, most accessed first, at most `max`
+/// an access through a reg made by mov / add from a base counts towards that base
+/// (gemm only ever accesses through derived regs, so bases alone would count 0)
+fn hoistable(program: &[Instruction], range: Range<usize>, max: usize) -> Vec<MemKey> {
+    fn key(a: &RegOrConstant<MemRegT>) -> MemKey {
+        match a {
+            RegOrConstant::Reg(r) => MemKey::Reg(r.index),
+            RegOrConstant::Const(c) => MemKey::Const(*c),
+        }
+    }
+    // follows a derived reg back to the operand it was computed from
+    fn root(roots: &FxHashMap<RegIndex, MemKey>, k: MemKey) -> MemKey {
+        match k {
+            MemKey::Reg(i) => roots.get(&i).copied().unwrap_or(k),
+            c => c,
+        }
+    }
+
+    let body = &program[range];
+    let mut written = FxHashSet::default();
+    let mut roots = FxHashMap::default();
+    // first pass finds every write, so loop-carried derived regs (used above their add) still resolve
+    for ins in body {
+        match ins {
+            Instruction::Mov(MovParams::MemAddress(d, s))
+            | Instruction::Add(AddParams::MemAddress(d, s, _)) => {
+                written.insert(d.index);
+                let r = root(&roots, key(s));
+                roots.insert(d.index, r);
+            }
+            Instruction::Alloc(d, _) | Instruction::Load(AnySingleReg::Mem(d), _) => {
+                written.insert(d.index);
+            }
+            _ => {}
+        }
+    }
+
+    let mut used: FxHashMap<MemKey, usize> = FxHashMap::default();
+    for ins in body {
+        if let Instruction::Load(_, a) | Instruction::Store(a, _) = ins {
+            *used.entry(root(&roots, key(a))).or_default() += 1;
+        }
+    }
+
+    let mut bases: Vec<(MemKey, usize)> = used
+        .into_iter()
+        .filter(|(k, _)| !matches!(k, MemKey::Reg(i) if written.contains(i)))
+        .collect();
+    bases.sort_unstable_by_key(|&(_, n)| Reverse(n));
+    bases.into_iter().take(max).map(|(k, _)| k).collect()
 }
 
 pub(crate) fn lower_block<E: Emitter>(
@@ -289,6 +377,21 @@ pub(crate) fn lower_block<E: Emitter>(
         return Err(CompileError::EmptyBlock { pc: range.start });
     }
     let mut cx = Ctx::<E>::new(program, range.clone(), layout, table);
+
+    // only worth it when a back-edge lands on the entry, the prologue then runs once per entry, not per iteration
+    if cx.pc_label(range.start).is_some() {
+        // the last pair stays floating for bases written in the loop and aliases dropped at labels
+        let bases = hoistable(program, range.clone(), PAIRS.len() - 1);
+        for (k, base) in bases.into_iter().enumerate() {
+            cx.pinned[k] = Some(cx.layout.mem_read_slot(base));
+        }
+    }
+
+    for k in 0..2 {
+        if cx.pinned[k].is_some() {
+            cx.pin(k);
+        }
+    }
 
     let mut pc = range.start;
     while pc < range.end {
@@ -540,4 +643,31 @@ fn num_op<E: Emitter>(
 fn not_lowered<E: Emitter>(cx: &Ctx<E>) -> Result<Flow, CompileError> {
     // println!("Unsupported instruction for lowering as of now");
     Err(cx.unsupported("instruction not lowered"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use umc_compiler::error_display::assemble_prog;
+
+    #[test]
+    fn hoistable_credits_derived_regs_and_skips_written() {
+        // gemm shape: accesses only through m:10 / m:12, derived from invariant m:1 / m:2
+        // m:3 is rewritten in the loop so it can't be pinned
+        const PROG: &str = "
+            add m:10, m:1, i64:0
+            load u64:0, m:10
+            add m:12, m:2, i64:0
+            load u64:1, m:12
+            store m:12, u64:1
+            alloc m:3, #8
+            store m:3, u64:0
+            store m:3, u64:0
+            store m:3, u64:0
+        ";
+        let prog = assemble_prog(PROG).unwrap().instructions;
+        let bases = hoistable(&prog, 0..prog.len(), 4);
+        assert_eq!(bases, vec![MemKey::Reg(2), MemKey::Reg(1)]);
+        assert_eq!(hoistable(&prog, 0..prog.len(), 1), vec![MemKey::Reg(2)]);
+    }
 }

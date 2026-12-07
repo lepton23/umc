@@ -17,7 +17,7 @@ use crate::vm::compiler::{
     frame::{FrameSlot, MemKey},
     host_mem::{self, jit_load, jit_store},
     lower::{
-        Ctx, Flow, VIEW_HOME, VIEW_LEN, VIEW_PTR, address,
+        Ctx, Flow, HOME_BASES, PAIRS, address,
         int::{cmp_cond, store_flag},
         operand::JitReg,
     },
@@ -37,22 +37,46 @@ fn addr_slot<E: Emitter>(cx: &mut Ctx<E>, op: &RegOrConstant<MemRegT>) -> FrameS
 
 /// (ptr, len) of the block in slot a, looked up once per block while a still holds it
 fn view<E: Emitter>(cx: &mut Ctx<E>, a: FrameSlot) -> (Tmp, Tmp) {
-    if !cx.view.contains(&a) {
-        cx.load_slot(Tmp::T0, a, OpWidth::W64);
-        // load_slot may have bound a into a view home, which is about to be overwritten
-        cx.view.clear();
-        cx.homes[VIEW_HOME..].fill(None);
-        let fail = cx.bail_label();
-        cx.e.mem_view(Tmp::T0, VIEW_PTR, VIEW_LEN, fail);
-        cx.view.push(a);
+    if let Some(k) = cx.views.iter().position(|v| v.contains(&a)) {
+        return PAIRS[k];
     }
-    (VIEW_PTR, VIEW_LEN)
+    // only unpinned pairs can be evicted: empty one first, then round robin
+    let free: Vec<usize> = (0..PAIRS.len())
+        .filter(|&k| cx.pinned[k].is_none())
+        .collect();
+    let k = match free.iter().copied().find(|&k| cx.views[k].is_empty()) {
+        Some(k) => k,
+        None => {
+            cx.views_rr = (cx.views_rr + 1) % free.len();
+            free[cx.views_rr]
+        }
+    };
+    let (p, n) = PAIRS[k];
+    cx.load_slot(Tmp::T0, a, OpWidth::W64);
+    // load_slot may have bound slot a into this pair's homes, which are about to be overwritten
+    cx.homes[HOME_BASES[k]..HOME_BASES[k] + 2].fill(None);
+    cx.views[k].clear();
+    let fail = cx.bail_label();
+    cx.e.mem_view(Tmp::T0, p, n, fail);
+    cx.views[k].push(a);
+    PAIRS[k]
 }
 
 /// d now holds the same block as a, so it shares a's view
-fn alias_view<E: Emitter>(cx: &mut Ctx<E>, had_view: bool, d: FrameSlot) {
-    if had_view && !cx.view.contains(&d) {
-        cx.view.push(d);
+fn alias_view<E: Emitter>(cx: &mut Ctx<E>, had_view: Option<usize>, d: FrameSlot) {
+    match had_view {
+        Some(0) => {
+            if !cx.views[0].contains(&d) {
+                cx.views[0].push(d);
+            };
+        }
+        Some(1) => {
+            if !cx.views[1].contains(&d) {
+                cx.views[1].push(d);
+            };
+        }
+        Some(2..) => unreachable!("only 2 views"),
+        None => (),
     }
 }
 
@@ -99,7 +123,12 @@ pub(super) fn mov<E: Emitter>(
     cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
 
     let d = cx.layout.mem_write_slot(dst.index);
-    let had_view = cx.view.contains(&a);
+    let had_view = match (cx.views[0].contains(&a), cx.views[1].contains(&a)) {
+        (false, false) => None,
+        (true, false) => Some(0),
+        (false, true) => Some(1),
+        (true, true) => unreachable!("only one view should have block"),
+    };
     cx.store_slot(d, Tmp::T0, OpWidth::W64);
     cx.store_slot(next(d), Tmp::T1, OpWidth::W64);
     alias_view(cx, had_view, d);
@@ -132,7 +161,12 @@ fn add_offset<E: Emitter>(cx: &mut Ctx<E>, a: FrameSlot, dst: &Reg<MemRegT>, idx
         Signedness::Unsigned,
     );
     let d = cx.layout.mem_write_slot(dst.index);
-    let had_view = cx.view.contains(&a);
+    let had_view = match (cx.views[0].contains(&a), cx.views[1].contains(&a)) {
+        (false, false) => None,
+        (true, false) => Some(0),
+        (false, true) => Some(1),
+        (true, true) => unreachable!("only one view should have block"),
+    };
     cx.store_slot(next(d), Tmp::T1, OpWidth::W64);
     // d == a already holds the block
     if d != a {
