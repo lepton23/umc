@@ -5,7 +5,10 @@ use crate::vm::compiler::frame::FrameLayout;
 use crate::vm::compiler::lower::lower_block;
 use crate::vm::compiler::{
     BlockExit, CompileError, CompiledBlock, CompiledRequest, CompiledStats, Compiler,
-    bridge::FrameBuffer, emit::Emitter, emit::NativeEmitter, exec_mem::{self, ExecPage},
+    bridge::FrameBuffer,
+    emit::Emitter,
+    emit::NativeEmitter,
+    exec_mem::{self, ExecPage},
 };
 use crate::vm::memory::safe::SafeMemoryManager;
 use crate::vm::{RegState, SafeAddress};
@@ -137,7 +140,11 @@ impl<E: Emitter> Compiler for Jit<E> {
                     Ok(p) => p,
                     Err(e) => return Err(CompileError::ExecMem(e)),
                 };
-                exec_mem::perf_map(page.addr(), lowered.code.len(), format_args!("umc_jit_block_pc{entry_pc}"));
+                exec_mem::perf_map(
+                    page.addr(),
+                    lowered.code.len(),
+                    format_args!("umc_jit_block_pc{entry_pc}-{0}", covered.end),
+                );
                 // save address of compiled page in jump table
                 self.table[entry_pc] = page.addr();
                 // save dirty slots early to avoid iterating over read-only slots for commits
@@ -268,7 +275,12 @@ mod tests {
     }
 
     fn compile_err_instrs(program: &[Instruction]) -> CompileError {
-        match NativeJit::new(program.len()).compile_block(program, 0, &RegState::new(), &mut FrameLayout::new()) {
+        match NativeJit::new(program.len()).compile_block(
+            program,
+            0,
+            &RegState::new(),
+            &mut FrameLayout::new(),
+        ) {
             Ok(_) => panic!("expected compile error"),
             Err(e) => e,
         }
@@ -344,7 +356,10 @@ mod tests {
             .unwrap()
             .instructions;
         let mut jit = NativeJit::new(bad.len());
-        assert!(jit.compile_block(&bad, 0, &RegState::new(), &mut FrameLayout::new()).is_err());
+        assert!(
+            jit.compile_block(&bad, 0, &RegState::new(), &mut FrameLayout::new())
+                .is_err()
+        );
         assert!(jit.blacklisted_pcs[0].is_some());
     }
 
@@ -722,8 +737,20 @@ mod tests {
     // runs src with i64:0 = 9, i64:1 = cond, returns (exit, i64:0, i64:1)
     fn run_select(src: &str, cond: i64) -> (BlockExit, i64, i64) {
         let (exit, st) = run_on(&assemble_prog(src).unwrap().instructions, |st| {
-            st.store_prim(Reg::<SignedRegT> { index: 0, width: 64 }, 9i64);
-            st.store_prim(Reg::<SignedRegT> { index: 1, width: 64 }, cond);
+            st.store_prim(
+                Reg::<SignedRegT> {
+                    index: 0,
+                    width: 64,
+                },
+                9i64,
+            );
+            st.store_prim(
+                Reg::<SignedRegT> {
+                    index: 1,
+                    width: 64,
+                },
+                cond,
+            );
         });
         (exit, geti(&st, 0, 64), geti(&st, 1, 64))
     }
