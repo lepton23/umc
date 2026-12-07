@@ -114,3 +114,25 @@ fn encode_complex_prog() {
 
     assert_eq!(program.instructions, decoded_prog.instructions);
 }
+
+#[test]
+fn encode_negative_signed_constant() {
+    // Signed constants must round-trip through the signed RT entry, not the unsigned one
+    let instructions = vec![
+        Instruction::Mov(MovParams::UnsignedInt(
+            Reg { index: 0, width: 32 },
+            RegOrConstant::Const(5),
+        )),
+        Instruction::Mov(MovParams::SignedInt(
+            Reg { index: 1, width: 64 },
+            RegOrConstant::Const(-4),
+        )),
+    ];
+    let prog = Program::from_instrs(instructions);
+
+    let mut buffer = vec![];
+    v0::encode(&prog, &mut buffer).expect("Failed to encode program");
+    let decoded_prog = v0::decode(&mut Cursor::new(buffer)).expect("Failed to decode program");
+
+    assert_eq!(prog.instructions, decoded_prog.instructions);
+}

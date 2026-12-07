@@ -108,7 +108,7 @@ fn encode_instruction<W: io::Write>(
             }
             Operand::SignedConstant(c) => {
                 let rs_index = rt_header
-                    .reverse_lookup_constant(RegType::Num(NumRegType::UnsignedInt(64)))
+                    .reverse_lookup_constant(RegType::Num(NumRegType::SignedInt(i64::BITS)))
                     .expect("No matching rt entry for 64-bit signed constant");
                 rs_index.encode_leb128(dst)?;
                 c.encode_leb128(dst)?;
