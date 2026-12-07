@@ -11,25 +11,18 @@ pub(crate) fn scan(
     entry_pc: usize,
     state: &RegState<SafeAddress>,
 ) -> Range<usize> {
-    for i in entry_pc..program.len() {
-        let (control, to) = is_control_flow_pc(&program[i], state);
-        if control {
-            match to {
-                Some(addr) => {
-                    let to = addr.pc();
-                    // backward into the block, or skipping one instruction (cmov candidate, see lower::select)
-                    let skips_one = to == i + 2
-                        && matches!(program[i], Instruction::Bz(..) | Instruction::Bnz(..));
-                    if to >= entry_pc && (to <= i || skips_one) {
-                        continue;
-                    }
-                }
-                None => return entry_pc..i + 1,
-            }
-            return entry_pc..i + 1;
+    // shortcut: fixed cap stops chains of forward branches from taking over whole program
+    const MAX: usize = 256;
+    for i in entry_pc..program.len().min(entry_pc + MAX) {
+        match &program[i] {
+            // nothign after these is reachable by falling through, so block ends
+            Instruction::Jmp(_) | Instruction::Jal(..) => return entry_pc..i + 1,
+            // targets inside the range become labels, targets outside become exits
+            Instruction::Bz(..) | Instruction::Bnz(..) => continue,
+            _ => {}
         }
     }
-    return entry_pc..program.len();
+    return entry_pc..program.len().min(entry_pc + MAX);
 }
 
 pub(crate) fn is_control_flow_pc(

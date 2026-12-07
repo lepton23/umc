@@ -20,6 +20,7 @@ cpu=""
 precompile=0
 check=1
 arm=0
+umc_ext=umb
 
 usage() {
         cat >&2 <<EOF
@@ -33,12 +34,13 @@ Usage: $0 [options] [benchmark ...]
   -J          AOT-precompile wasm (and not include wasmtime's compile time in the timing)
   -C          skip the output-equivalence check
   -a          compile use compiled AArch64 target and run with QEMU
+  -S          run UMC assembly (.umc) instead of bytecode (.umb)
   -d DATASET  MINI, SMALL, MEDIUM, LARGE or EXTRALARGE (prompts if omitted)
 EOF
         exit 1
 }
 
-while getopts ":r:w:u:W:c:d:JCah" opt; do
+while getopts ":r:w:u:W:c:d:JCaSh" opt; do
         case $opt in
                 r) runs=$OPTARG ;;
                 w) warmup=$OPTARG ;;
@@ -48,6 +50,7 @@ while getopts ":r:w:u:W:c:d:JCah" opt; do
                 J) precompile=1 ;;
                 C) check=0 ;;
 		a) arm=1 ;;
+                S) umc_ext=umc ;;
                 d) dataset=$OPTARG ;;
                 h) usage;;
                 :) echo "Option -$OPTARG requires an argument" >&2; usage ;;
@@ -156,7 +159,7 @@ cmd_for() {
                 fi
                 echo "$pin$exe" ;;
         umc)
-                local f="$progs/$v/$b.umc"
+                local f="$progs/$v/$b.$umc_ext"
                 [[ -f $f ]] || return 1
 		if (( arm )); then
 			echo "$pin$umc_arm_run $f"

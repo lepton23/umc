@@ -107,7 +107,8 @@ if (( build_wasm )); then
 fi
 
 # ---- main work --------------------------------------------------------
-RUSTFLAGS="-Aunused -Adead_code" cargo build -p umc-llvm --release
+RUSTFLAGS="-Aunused -Adead_code" cargo build -p umc-llvm -p umcc --release
+umcc="$PWD/target/release/umcc"
 
 for dataset in "${datasets[@]}"; do
 echo "=== $dataset ===" >&2
@@ -144,6 +145,12 @@ for file in "${files[@]}"; do
 
         RUSTFLAGS="-Aunused -Adead_code" cargo run -q -p umc-llvm --release -- "$ir/phis/$base.bc" -o "$out/phis/$base.umc"
         RUSTFLAGS="-Aunused -Adead_code" cargo run -q -p umc-llvm --release -- "$ir/no-phis/$base.bc" -o "$out/no-phis/$base.umc"
+
+        # ------- UMC assembly -> bytecode (.umb) ---------
+        # umcc writes <name>.umb into the cwd
+        for v in phis no-phis; do
+                (cd "$out/$v" && "$umcc" "$base.umc" >/dev/null)
+        done
 
         # ------- wasm32 IR -> Wasm ------
         # Same front-end flags and same reg2mem step; only the target triple differs.
