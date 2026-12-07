@@ -11,3 +11,8 @@ lto = "fat"
 # strip = "none"
 # overflow-checks = false
 # incremental = false
+
+# cargo build --profile profiling: release + symbols, and the JIT writes /tmp/perf-<pid>.map on linux
+[profile.profiling]
+inherits = "release"
+debug = true

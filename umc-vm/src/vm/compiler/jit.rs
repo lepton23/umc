@@ -5,7 +5,7 @@ use crate::vm::compiler::frame::FrameLayout;
 use crate::vm::compiler::lower::lower_block;
 use crate::vm::compiler::{
     BlockExit, CompileError, CompiledBlock, CompiledRequest, CompiledStats, Compiler,
-    bridge::FrameBuffer, emit::Emitter, emit::NativeEmitter, exec_mem::ExecPage,
+    bridge::FrameBuffer, emit::Emitter, emit::NativeEmitter, exec_mem::{self, ExecPage},
 };
 use crate::vm::memory::safe::SafeMemoryManager;
 use crate::vm::{RegState, SafeAddress};
@@ -35,6 +35,8 @@ impl Runtime {
         let page = ExecPage::commit(&code).expect("runtime page");
         let enter = unsafe { page.as_fn() };
         let stub = page.addr() + stub_off;
+        exec_mem::perf_map(page.addr(), stub_off, "umc_jit_trampoline");
+        exec_mem::perf_map(stub, code.len() - stub_off, "umc_jit_exit_stub");
         Self {
             _page: page,
             enter,
@@ -135,6 +137,7 @@ impl<E: Emitter> Compiler for Jit<E> {
                     Ok(p) => p,
                     Err(e) => return Err(CompileError::ExecMem(e)),
                 };
+                exec_mem::perf_map(page.addr(), lowered.code.len(), format_args!("umc_jit_block_pc{entry_pc}"));
                 // save address of compiled page in jump table
                 self.table[entry_pc] = page.addr();
                 // save dirty slots early to avoid iterating over read-only slots for commits

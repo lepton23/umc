@@ -62,6 +62,20 @@ impl ExecPage {
     }
 }
 
+/// name a JIT code range for `perf report` (only in the linux profiling build)
+#[cfg(all(target_os = "linux", perf_map))]
+pub fn perf_map(addr: usize, len: usize, name: impl core::fmt::Display) {
+    use std::io::Write;
+    let path = format!("/tmp/perf-{}.map", std::process::id());
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+    // best effort: a failed write only loses symbol names in the profile
+    let _ = file.and_then(|mut f| writeln!(f, "{addr:x} {len:x} {name}"));
+}
+
+#[cfg(not(all(target_os = "linux", perf_map)))]
+#[inline(always)]
+pub fn perf_map(_addr: usize, _len: usize, _name: impl core::fmt::Display) {}
+
 impl Drop for ExecPage {
     fn drop(&mut self) {
         let freed = unsafe { sys::free(self.ptr, self.len) };
