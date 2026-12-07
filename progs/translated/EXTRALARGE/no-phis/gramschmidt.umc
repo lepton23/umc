@@ -329,10 +329,10 @@
 	mod u32:20, u32:19, #20
 	cast i32:23, u32:20
 	seq u1:27, i32:23, #0
-	bnz .MAIN__91, u1:27
+	bnz .MAIN__88, u1:27
 .MAIN____CRIT_EDGE16:
-	jmp .MAIN__91
-.MAIN__91:
+	jmp .MAIN__88
+.MAIN__88:
 	mov i64:129, i64:23
 	mov i64:130, i64:25
 	mov m:58, m:20

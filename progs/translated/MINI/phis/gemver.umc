@@ -235,9 +235,9 @@
 	mov i32:25, i32:23
 .L_213:
 	seq u1:26, i32:25, #0
-	bnz .MAIN__123, u1:26
-	jmp .MAIN__123
-.MAIN__123:
+	bnz .MAIN__126, u1:26
+	jmp .MAIN__126
+.MAIN__126:
 	mul i64:72, i64:35, #8
 	add m:52, m:22, i64:72
 	load f64:48, m:52

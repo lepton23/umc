@@ -200,10 +200,10 @@
 	mov i32:25, i32:22
 .L_181:
 	seq u1:22, i32:25, #0
-	bnz .MAIN__60, u1:22
+	bnz .MAIN__63, u1:22
 .MAIN____CRIT_EDGE8:
-	jmp .MAIN__60
-.MAIN__60:
+	jmp .MAIN__63
+.MAIN__63:
 	mov i64:74, i64:17
 	add i64:75, i64:74, #1
 	mov i64:16, i64:75

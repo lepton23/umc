@@ -357,10 +357,10 @@
 	mod u32:21, u32:20, #20
 	cast i32:25, u32:21
 	seq u1:27, i32:25, #0
-	bnz .MAIN__117, u1:27
+	bnz .MAIN__114, u1:27
 .MAIN____CRIT_EDGE15:
-	jmp .MAIN__117
-.MAIN__117:
+	jmp .MAIN__114
+.MAIN__114:
 	mov i64:146, i64:28
 	mov i64:147, i64:30
 	mov m:69, m:22

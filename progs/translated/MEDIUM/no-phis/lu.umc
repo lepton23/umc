@@ -265,7 +265,7 @@
 	bnz .MAIN____CRIT_EDGE15, u1:29
 	jmp .MAIN__66
 .MAIN____CRIT_EDGE15:
-	jmp .MAIN____CRIT_EDGE18
+	jmp .MAIN__91
 .MAIN__66:
 	mov i64:128, i64:28
 	mov m:45, m:22
@@ -365,12 +365,12 @@
 	mov i64:145, i64:25
 	mov i64:146, i64:28
 	seq u1:32, i64:145, i64:146
-	bnz .MAIN____CRIT_EDGE18, u1:32
+	bnz .MAIN__91, u1:32
 .MAIN____CRIT_EDGE19:
 	mov i64:147, i64:25
 	mov i64:51, i64:147
 	jmp .MAIN__68
-.MAIN____CRIT_EDGE18:
+.MAIN__91:
 	mov i64:148, i64:28
 	mov i64:49, i64:148
 .MAIN__92:

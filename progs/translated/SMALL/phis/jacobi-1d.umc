@@ -96,9 +96,9 @@
 	mod u8:17, u8:16, #20
 	cast i8:17, u8:17
 	seq u1:20, i8:17, #0
-	bnz .MAIN__61, u1:20
-	jmp .MAIN__61
-.MAIN__61:
+	bnz .MAIN__64, u1:20
+	jmp .MAIN__64
+.MAIN__64:
 	mul i64:34, i64:22, #8
 	add m:33, m:17, i64:34
 	load f64:32, m:33

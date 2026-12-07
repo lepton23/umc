@@ -203,7 +203,7 @@
 	mov i64:49, i64:92
 	jmp .MAIN__41
 .MAIN____CRIT_EDGE3:
-	jmp .MAIN____CRIT_EDGE5
+	jmp .MAIN__89
 .MAIN__64:
 	mov i64:93, i64:35
 	mul i64:94, i64:93, #480
@@ -279,7 +279,7 @@
 	mov i64:30, i64:102
 	mov i64:103, i64:30
 	seq u1:22, i64:103, #59
-	bnz .MAIN____CRIT_EDGE5, u1:22
+	bnz .MAIN__89, u1:22
 .MAIN____CRIT_EDGE6:
 	mov i64:104, i64:30
 	mov f64:63, f64:21
@@ -288,7 +288,7 @@
 	mov f64:28, f64:64
 	mov f64:29, f64:63
 	jmp .MAIN__71
-.MAIN____CRIT_EDGE5:
+.MAIN__89:
 	mov i64:105, i64:34
 	mov m:79, m:22
 	mul i64:211, i64:105, #8
@@ -476,7 +476,7 @@
 	mov i64:44, i64:137
 	jmp .MAIN__124
 .MAIN____CRIT_EDGE11:
-	jmp .MAIN__172
+	jmp .MAIN____CRIT_EDGE13
 .MAIN__147:
 	mov i64:138, i64:27
 	mul i64:139, i64:138, #480
@@ -546,7 +546,7 @@
 	mov i64:24, i64:145
 	mov i64:146, i64:24
 	seq u1:29, i64:146, #59
-	bnz .MAIN__172, u1:29
+	bnz .MAIN____CRIT_EDGE13, u1:29
 .MAIN____CRIT_EDGE14:
 	mov i64:147, i64:24
 	mov f64:100, f64:17
@@ -555,7 +555,7 @@
 	mov f64:26, f64:101
 	mov f64:27, f64:100
 	jmp .MAIN__154
-.MAIN__172:
+.MAIN____CRIT_EDGE13:
 	mov m:139, m:19
 	add m:140, m:139, #472
 	mov f64:114, #1.0
@@ -649,10 +649,10 @@
 	mod u32:18, u32:17, #20
 	cast i32:30, u32:18
 	seq u1:33, i32:30, #0
-	bnz .MAIN__202, u1:33
+	bnz .MAIN__205, u1:33
 .MAIN____CRIT_EDGE18:
-	jmp .MAIN__202
-.MAIN__202:
+	jmp .MAIN__205
+.MAIN__205:
 	mov i64:168, i64:18
 	mov i64:169, i64:20
 	mov m:151, m:26

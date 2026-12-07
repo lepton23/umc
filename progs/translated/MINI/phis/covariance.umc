@@ -163,9 +163,9 @@
 	mod u32:18, u32:17, #20
 	cast i32:21, u32:18
 	seq u1:25, i32:21, #0
-	bnz .MAIN__86, u1:25
-	jmp .MAIN__86
-.MAIN__86:
+	bnz .MAIN__89, u1:25
+	jmp .MAIN__89
+.MAIN__89:
 	mul i64:60, i64:35, #224
 	add m:33, m:18, i64:60
 	mul i64:61, i64:37, #8

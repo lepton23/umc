@@ -140,10 +140,10 @@
 	mov i32:33, i32:31
 .L_124:
 	seq u1:21, i32:33, #0
-	bnz .MAIN__58, u1:21
+	bnz .MAIN__61, u1:21
 .MAIN____CRIT_EDGE6:
-	jmp .MAIN__58
-.MAIN__58:
+	jmp .MAIN__61
+.MAIN__61:
 	mov i64:42, i64:17
 	mov m:43, m:18
 	mul i64:57, i64:42, #8

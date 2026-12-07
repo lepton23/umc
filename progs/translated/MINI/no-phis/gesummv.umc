@@ -199,10 +199,10 @@
 	mov i32:28, i32:26
 .L_183:
 	seq u1:21, i32:28, #0
-	bnz .MAIN__65, u1:21
+	bnz .MAIN__68, u1:21
 .MAIN____CRIT_EDGE5:
-	jmp .MAIN__65
-.MAIN__65:
+	jmp .MAIN__68
+.MAIN__68:
 	mov i64:60, i64:17
 	mov m:57, m:19
 	mul i64:82, i64:60, #8

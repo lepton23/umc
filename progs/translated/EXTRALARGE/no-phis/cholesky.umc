@@ -55,7 +55,7 @@
 	slt u1:17, u64:17, #3999
 	bnz .MAIN____CRIT_EDGE1, u1:17
 .MAIN____CRIT_EDGE2:
-	jmp .MAIN__21
+	jmp .MAIN____CRIT_EDGE3
 .MAIN____CRIT_EDGE1:
 	mov i64:75, i64:44
 	mov i64:60, i64:75
@@ -73,12 +73,12 @@
 	mov i64:41, i64:78
 	mov i64:79, i64:41
 	seq u1:18, i64:79, #4000
-	bnz .MAIN__21, u1:18
+	bnz .MAIN____CRIT_EDGE3, u1:18
 .MAIN____CRIT_EDGE4:
 	mov i64:80, i64:41
 	mov i64:60, i64:80
 	jmp .MAIN__17
-.MAIN__21:
+.MAIN____CRIT_EDGE3:
 	mov i64:81, i64:45
 	mov m:28, m:22
 	mul i64:187, i64:81, #32000
@@ -464,10 +464,10 @@
 	mod u32:17, u32:16, #20
 	cast i32:23, u32:17
 	seq u1:33, i32:23, #0
-	bnz .MAIN__123, u1:33
+	bnz .MAIN__120, u1:33
 .MAIN____CRIT_EDGE21:
-	jmp .MAIN__123
-.MAIN__123:
+	jmp .MAIN__120
+.MAIN__120:
 	mov i64:168, i64:19
 	mov i64:169, i64:22
 	mov m:73, m:22

@@ -88,7 +88,7 @@
 	slt u1:19, u64:18, #5499
 	bnz .MAIN__22, u1:19
 .MAIN____CRIT_EDGE5:
-	jmp .MAIN__62
+	jmp .MAIN____CRIT_EDGE11
 .MAIN__22:
 	mov i64:61, i64:27
 	mov m:27, m:20
@@ -194,7 +194,7 @@
 	slt u1:22, u64:21, u64:22
 	bnz .MAIN____CRIT_EDGE7, u1:22
 .MAIN____CRIT_EDGE8:
-	jmp .MAIN__59
+	jmp .MAIN____CRIT_EDGE9
 .MAIN____CRIT_EDGE7:
 	mov i32:53, i32:24
 	mov i64:76, i64:26
@@ -233,25 +233,25 @@
 	mov i64:82, i64:23
 	mov i64:83, i64:24
 	seq u1:23, i64:82, i64:83
-	bnz .MAIN__59, u1:23
+	bnz .MAIN____CRIT_EDGE9, u1:23
 .MAIN____CRIT_EDGE10:
 	mov i32:60, i32:23
 	mov i64:84, i64:23
 	mov i32:31, i32:60
 	mov i64:34, i64:84
 	jmp .MAIN__50
-.MAIN__59:
+.MAIN____CRIT_EDGE9:
 	mov i64:85, i64:24
 	add i64:86, i64:85, #1
 	mov i64:22, i64:86
 	mov i64:87, i64:22
 	seq u1:24, i64:87, #5500
-	bnz .MAIN__62, u1:24
+	bnz .MAIN____CRIT_EDGE11, u1:24
 .MAIN____CRIT_EDGE12:
 	mov i64:88, i64:22
 	mov i64:35, i64:88
 	jmp .MAIN__24
-.MAIN__62:
+.MAIN____CRIT_EDGE11:
 	mov i64:89, i64:27
 	add i64:90, i64:89, #-1
 	mov i64:21, i64:90

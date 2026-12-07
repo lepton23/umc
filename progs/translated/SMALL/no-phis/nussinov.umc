@@ -290,10 +290,10 @@
 	mov i32:67, i32:20
 	mod i32:68, i32:67, #20
 	seq u1:26, i32:68, #0
-	bnz .MAIN__78, u1:26
+	bnz .MAIN__75, u1:26
 .MAIN____CRIT_EDGE14:
-	jmp .MAIN__78
-.MAIN__78:
+	jmp .MAIN__75
+.MAIN__75:
 	mov i64:99, i64:18
 	mov i64:100, i64:19
 	mov m:52, m:19
