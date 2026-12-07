@@ -724,13 +724,14 @@ fn split_instruction(instr: &Instruction) -> (OpCode, Vec<Operand>) {
             BinaryCondition::NotEqual => OpCode::NEQ,
             BinaryCondition::GreaterThan => OpCode::GT,
             BinaryCondition::GreaterThanOrEqualTo => OpCode::GTE,
+            // a < b  <=>  b > a,   a <= b  <=>  b >= a
             BinaryCondition::LessThan => {
                 ops.swap(1, 2);
-                OpCode::GTE
+                OpCode::GT
             }
             BinaryCondition::LessThanOrEqualTo => {
                 ops.swap(1, 2);
-                OpCode::GT
+                OpCode::GTE
             }
         },
         Instruction::Jmp(_) => OpCode::JMP,
@@ -1159,7 +1160,7 @@ mod test {
     }
 
     #[test]
-    fn encode_lt_as_gte() {
+    fn encode_lt_as_gt() {
         let instr = Instruction::Compare {
             cond: BinaryCondition::LessThan,
             params: CompareParams {
@@ -1180,7 +1181,7 @@ mod test {
         encode(&prog, &mut buf).expect("Failed to encode program");
 
         let expected_instr = Instruction::Compare {
-            cond: BinaryCondition::GreaterThanOrEqualTo,
+            cond: BinaryCondition::GreaterThan,
             params: CompareParams {
                 dst: Reg { index: 0, width: 1 },
                 args: ConsistentComparison::UnsignedCompare(
