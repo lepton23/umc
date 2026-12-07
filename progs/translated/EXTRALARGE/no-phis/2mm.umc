@@ -1,0 +1,443 @@
+.ENTRY:
+	mov i32:0, #0
+	alloc m:1, #8
+	jal .FN_MAIN, n:0
+	jmp .END
+.FN_MAIN:
+	mov i32:16, i32:0
+	mov m:16, m:1
+	mov n:16, n:0
+.MAIN__2:
+	mov i32:36, #0
+	mov i32:17, i32:36
+	mul i64:163, #2880000, #8
+	cast u64:16, i64:163
+	alloc m:24, u64:16
+	mov m:23, m:24
+	mul i64:164, #3520000, #8
+	cast u64:17, i64:164
+	alloc m:25, u64:17
+	mov m:22, m:25
+	mul i64:165, #3960000, #8
+	cast u64:18, i64:165
+	alloc m:26, u64:18
+	mov m:21, m:26
+	mul i64:166, #4320000, #8
+	cast u64:19, i64:166
+	alloc m:27, u64:19
+	mov m:20, m:27
+	mul i64:167, #3840000, #8
+	cast u64:20, i64:167
+	alloc m:28, u64:20
+	mov m:19, m:28
+	mov i64:58, #0
+.MAIN__8:
+	mov i64:59, i64:58
+	mov i64:42, i64:59
+	mov i64:57, #0
+.MAIN__9:
+	mov i64:60, i64:57
+	mov i64:61, i64:42
+	mul i64:62, i64:60, i64:61
+	cast i32:18, i64:62
+	add i32:19, i32:18, #1
+	cast u32:16, i32:19
+	mod u32:17, u32:16, #1600
+	cast i32:20, u32:17
+	cast u32:18, i32:20
+	cast f64:21, u32:18
+	div f64:22, f64:21, #1600.0
+	mov i64:63, i64:42
+	mov m:29, m:22
+	mul i64:168, i64:63, #17600
+	add m:30, m:29, i64:168
+	mul i64:169, i64:60, #8
+	add m:30, m:30, i64:169
+	store m:30, f64:22
+	add i64:64, i64:60, #1
+	mov i64:41, i64:64
+	mov i64:65, i64:41
+	seq u1:16, i64:65, #2200
+	bnz .MAIN__19, u1:16
+.MAIN____CRIT_EDGE:
+	mov i64:66, i64:41
+	mov i64:57, i64:66
+	jmp .MAIN__9
+.MAIN__19:
+	mov i64:67, i64:42
+	add i64:68, i64:67, #1
+	mov i64:40, i64:68
+	mov i64:69, i64:40
+	seq u1:17, i64:69, #1600
+	bnz .MAIN____CRIT_EDGE1, u1:17
+.MAIN____CRIT_EDGE2:
+	mov i64:70, i64:40
+	mov i64:58, i64:70
+	jmp .MAIN__8
+.MAIN____CRIT_EDGE1:
+	mov i64:56, #0
+.MAIN__22:
+	mov i64:71, i64:56
+	mov i64:39, i64:71
+	mov i64:55, #0
+.MAIN__23:
+	mov i64:72, i64:55
+	add i64:73, i64:72, #1
+	mov i64:38, i64:73
+	mov i64:74, i64:38
+	mov i64:75, i64:39
+	mul i64:76, i64:74, i64:75
+	cast i32:21, i64:76
+	cast u32:19, i32:21
+	mod u32:20, u32:19, #1800
+	cast i32:22, u32:20
+	cast u32:21, i32:22
+	cast f64:23, u32:21
+	div f64:24, f64:23, #1800.0
+	mov i64:77, i64:39
+	mov m:31, m:21
+	mul i64:170, i64:77, #14400
+	add m:32, m:31, i64:170
+	mul i64:171, i64:72, #8
+	add m:32, m:32, i64:171
+	store m:32, f64:24
+	mov i64:78, i64:38
+	seq u1:18, i64:78, #1800
+	bnz .MAIN__32, u1:18
+.MAIN____CRIT_EDGE3:
+	mov i64:79, i64:38
+	mov i64:55, i64:79
+	jmp .MAIN__23
+.MAIN__32:
+	mov i64:80, i64:39
+	add i64:81, i64:80, #1
+	mov i64:37, i64:81
+	mov i64:82, i64:37
+	seq u1:19, i64:82, #2200
+	bnz .MAIN____CRIT_EDGE4, u1:19
+.MAIN____CRIT_EDGE5:
+	mov i64:83, i64:37
+	mov i64:56, i64:83
+	jmp .MAIN__22
+.MAIN____CRIT_EDGE4:
+	mov i64:54, #0
+.MAIN__35:
+	mov i64:84, i64:54
+	mov i64:36, i64:84
+	mov i64:53, #0
+.MAIN__36:
+	mov i64:85, i64:53
+	add i64:86, i64:85, #3
+	mov i64:87, i64:36
+	mul i64:88, i64:86, i64:87
+	cast i32:23, i64:88
+	add i32:24, i32:23, #1
+	cast u32:22, i32:24
+	mod u32:23, u32:22, #2400
+	cast i32:25, u32:23
+	cast u32:24, i32:25
+	cast f64:25, u32:24
+	div f64:26, f64:25, #2400.0
+	mov i64:89, i64:36
+	mov m:33, m:20
+	mul i64:172, i64:89, #19200
+	add m:34, m:33, i64:172
+	mul i64:173, i64:85, #8
+	add m:34, m:34, i64:173
+	store m:34, f64:26
+	add i64:90, i64:85, #1
+	mov i64:35, i64:90
+	mov i64:91, i64:35
+	seq u1:20, i64:91, #2400
+	bnz .MAIN__47, u1:20
+.MAIN____CRIT_EDGE6:
+	mov i64:92, i64:35
+	mov i64:53, i64:92
+	jmp .MAIN__36
+.MAIN__47:
+	mov i64:93, i64:36
+	add i64:94, i64:93, #1
+	mov i64:34, i64:94
+	mov i64:95, i64:34
+	seq u1:21, i64:95, #1800
+	bnz .MAIN____CRIT_EDGE7, u1:21
+.MAIN____CRIT_EDGE8:
+	mov i64:96, i64:34
+	mov i64:54, i64:96
+	jmp .MAIN__35
+.MAIN____CRIT_EDGE7:
+	mov i64:52, #0
+.MAIN__50:
+	mov i64:97, i64:52
+	mov i64:33, i64:97
+	mov i64:51, #0
+.MAIN__51:
+	mov i64:98, i64:51
+	add i64:99, i64:98, #2
+	mov i64:100, i64:33
+	mul i64:101, i64:99, i64:100
+	cast i32:26, i64:101
+	cast u32:25, i32:26
+	mod u32:26, u32:25, #2200
+	cast i32:27, u32:26
+	cast u32:27, i32:27
+	cast f64:27, u32:27
+	div f64:28, f64:27, #2200.0
+	mov i64:102, i64:33
+	mov m:35, m:19
+	mul i64:174, i64:102, #19200
+	add m:36, m:35, i64:174
+	mul i64:175, i64:98, #8
+	add m:36, m:36, i64:175
+	store m:36, f64:28
+	add i64:103, i64:98, #1
+	mov i64:32, i64:103
+	mov i64:104, i64:32
+	seq u1:22, i64:104, #2400
+	bnz .MAIN__61, u1:22
+.MAIN____CRIT_EDGE9:
+	mov i64:105, i64:32
+	mov i64:51, i64:105
+	jmp .MAIN__51
+.MAIN__61:
+	mov i64:106, i64:33
+	add i64:107, i64:106, #1
+	mov i64:31, i64:107
+	mov i64:108, i64:31
+	seq u1:23, i64:108, #1600
+	bnz .MAIN____CRIT_EDGE10, u1:23
+.MAIN____CRIT_EDGE11:
+	mov i64:109, i64:31
+	mov i64:52, i64:109
+	jmp .MAIN__50
+.MAIN____CRIT_EDGE10:
+	mov i64:50, #0
+.MAIN__64:
+	mov i64:110, i64:50
+	mov i64:30, i64:110
+	mov i64:49, #0
+.MAIN__65:
+	mov i64:111, i64:49
+	mov i64:29, i64:111
+	mov i64:112, i64:29
+	mov i64:113, i64:30
+	mov m:37, m:23
+	mul i64:176, i64:113, #14400
+	add m:38, m:37, i64:176
+	mul i64:177, i64:112, #8
+	add m:38, m:38, i64:177
+	mov m:18, m:38
+	mov m:39, m:18
+	mov f64:47, #0.0
+	store m:39, f64:47
+	mov f64:20, #0.0
+	mov i64:48, #0
+.MAIN__67:
+	mov i64:114, i64:48
+	mov f64:29, f64:20
+	mov i64:115, i64:30
+	mov m:40, m:22
+	mul i64:178, i64:115, #17600
+	add m:41, m:40, i64:178
+	mul i64:179, i64:114, #8
+	add m:41, m:41, i64:179
+	load f64:30, m:41
+	mul f64:31, f64:30, #1.5
+	mov i64:116, i64:29
+	mov m:42, m:21
+	mul i64:180, i64:114, #14400
+	add m:43, m:42, i64:180
+	mul i64:181, i64:116, #8
+	add m:43, m:43, i64:181
+	load f64:32, m:43
+	mul f64:33, f64:31, f64:32
+	add f64:33, f64:33, f64:29
+	mov f64:18, f64:33
+	mov f64:34, f64:18
+	mov m:44, m:18
+	store m:44, f64:34
+	add i64:117, i64:114, #1
+	mov i64:28, i64:117
+	mov i64:118, i64:28
+	seq u1:24, i64:118, #2200
+	bnz .MAIN__76, u1:24
+.MAIN____CRIT_EDGE12:
+	mov i64:119, i64:28
+	mov f64:35, f64:18
+	mov f64:20, f64:35
+	mov i64:48, i64:119
+	jmp .MAIN__67
+.MAIN__76:
+	mov i64:120, i64:29
+	add i64:121, i64:120, #1
+	mov i64:27, i64:121
+	mov i64:122, i64:27
+	seq u1:25, i64:122, #1800
+	bnz .MAIN__79, u1:25
+.MAIN____CRIT_EDGE13:
+	mov i64:123, i64:27
+	mov i64:49, i64:123
+	jmp .MAIN__65
+.MAIN__79:
+	mov i64:124, i64:30
+	add i64:125, i64:124, #1
+	mov i64:26, i64:125
+	mov i64:126, i64:26
+	seq u1:26, i64:126, #1600
+	bnz .MAIN____CRIT_EDGE14, u1:26
+.MAIN____CRIT_EDGE15:
+	mov i64:127, i64:26
+	mov i64:50, i64:127
+	jmp .MAIN__64
+.MAIN____CRIT_EDGE14:
+	mov i64:47, #0
+.MAIN__82:
+	mov i64:128, i64:47
+	mov i64:25, i64:128
+	mov i64:46, #0
+.MAIN__83:
+	mov i64:129, i64:46
+	mov i64:24, i64:129
+	mov i64:130, i64:24
+	mov i64:131, i64:25
+	mov m:45, m:19
+	mul i64:182, i64:131, #19200
+	add m:46, m:45, i64:182
+	mul i64:183, i64:130, #8
+	add m:46, m:46, i64:183
+	mov m:17, m:46
+	mov m:47, m:17
+	load f64:36, m:47
+	mul f64:37, f64:36, #1.2
+	mov f64:17, f64:37
+	mov f64:38, f64:17
+	mov m:48, m:17
+	store m:48, f64:38
+	mov f64:39, f64:17
+	mov f64:19, f64:39
+	mov i64:45, #0
+.MAIN__87:
+	mov i64:132, i64:45
+	mov f64:40, f64:19
+	mov i64:133, i64:25
+	mov m:49, m:23
+	mul i64:184, i64:133, #14400
+	add m:50, m:49, i64:184
+	mul i64:185, i64:132, #8
+	add m:50, m:50, i64:185
+	load f64:41, m:50
+	mov i64:134, i64:24
+	mov m:51, m:20
+	mul i64:186, i64:132, #19200
+	add m:52, m:51, i64:186
+	mul i64:187, i64:134, #8
+	add m:52, m:52, i64:187
+	load f64:42, m:52
+	mul f64:43, f64:41, f64:42
+	add f64:43, f64:43, f64:40
+	mov f64:16, f64:43
+	mov f64:44, f64:16
+	mov m:53, m:17
+	store m:53, f64:44
+	add i64:135, i64:132, #1
+	mov i64:23, i64:135
+	mov i64:136, i64:23
+	seq u1:27, i64:136, #1800
+	bnz .MAIN__95, u1:27
+.MAIN____CRIT_EDGE16:
+	mov i64:137, i64:23
+	mov f64:45, f64:16
+	mov f64:19, f64:45
+	mov i64:45, i64:137
+	jmp .MAIN__87
+.MAIN__95:
+	mov i64:138, i64:24
+	add i64:139, i64:138, #1
+	mov i64:22, i64:139
+	mov i64:140, i64:22
+	seq u1:28, i64:140, #2400
+	bnz .MAIN__98, u1:28
+.MAIN____CRIT_EDGE17:
+	mov i64:141, i64:22
+	mov i64:46, i64:141
+	jmp .MAIN__83
+.MAIN__98:
+	mov i64:142, i64:25
+	add i64:143, i64:142, #1
+	mov i64:21, i64:143
+	mov i64:144, i64:21
+	seq u1:29, i64:144, #1600
+	bnz .MAIN__101, u1:29
+.MAIN____CRIT_EDGE18:
+	mov i64:145, i64:21
+	mov i64:47, i64:145
+	jmp .MAIN__82
+.MAIN__101:
+	mov i64:44, #0
+.MAIN__106:
+	mov i64:146, i64:44
+	mov i64:20, i64:146
+	mov i64:147, i64:20
+	mul i64:148, i64:147, #1600
+	mov i64:19, i64:148
+	mov i64:43, #0
+.MAIN__108:
+	mov i64:149, i64:43
+	mov i64:18, i64:149
+	mov i64:150, i64:18
+	mov i64:151, i64:19
+	add i64:152, i64:150, i64:151
+	cast i32:30, i64:152
+	cast u32:28, i32:30
+	mod u32:29, u32:28, #20
+	cast i32:31, u32:29
+	seq u1:30, i32:31, #0
+	bnz .MAIN__113, u1:30
+.MAIN____CRIT_EDGE19:
+	jmp .MAIN__113
+.MAIN__113:
+	mov i64:153, i64:18
+	mov i64:154, i64:20
+	mov m:58, m:19
+	mul i64:188, i64:154, #19200
+	add m:59, m:58, i64:188
+	mul i64:189, i64:153, #8
+	add m:59, m:59, i64:189
+	load f64:46, m:59
+	dbg f64:46
+	mov i64:155, i64:18
+	add i64:156, i64:155, #1
+	mov i64:17, i64:156
+	mov i64:157, i64:17
+	seq u1:31, i64:157, #2400
+	bnz .MAIN__123, u1:31
+.MAIN____CRIT_EDGE20:
+	mov i64:158, i64:17
+	mov i64:43, i64:158
+	jmp .MAIN__108
+.MAIN__123:
+	mov i64:159, i64:20
+	add i64:160, i64:159, #1
+	mov i64:16, i64:160
+	mov i64:161, i64:16
+	seq u1:32, i64:161, #1600
+	bnz .MAIN__126, u1:32
+.MAIN____CRIT_EDGE21:
+	mov i64:162, i64:16
+	mov i64:44, i64:162
+	jmp .MAIN__106
+.MAIN__126:
+	mov m:62, m:23
+	free m:62
+	mov m:63, m:22
+	free m:63
+	mov m:64, m:21
+	free m:64
+	mov m:65, m:20
+	free m:65
+	mov m:66, m:19
+	free m:66
+	mov i32:0, #0
+	jmp n:16
+.END:
+	nop
