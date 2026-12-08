@@ -402,6 +402,37 @@ fn jit_only_compiles_block_leaders() {
 
 #[cfg(feature = "jit")]
 #[test]
+fn jit_compiles_whole_loop_region() {
+    // forward bz over a 2 instruction if arm (1 would be a cmov candidate) and an inner loop used to end the block, the outer back edge pulls them in
+    const PROG: &str = "
+        mov u64:0, #200
+        mov u64:1, #0
+    .OUTER:
+        and u64:3, u64:0, #1
+        bz .EVEN, u64:3
+        add u64:1, u64:1, #100
+        add u64:1, u64:1, #1
+    .EVEN:
+        mov u64:2, #3
+    .INNER:
+        add u64:1, u64:1, u64:0
+        sub u64:2, u64:2, #1
+        bnz .INNER, u64:2
+        sub u64:0, u64:0, #1
+        bnz .OUTER, u64:0
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_uint::<u64>(1, u64::BITS), 100 * 101 + 3 * (1..=200u64).sum::<u64>());
+    let compiled: Vec<usize> = (0..vm.jit.states.len())
+        .filter(|&pc| matches!(vm.jit.states[pc], compiler::engine::PcState::Compiled(_)))
+        .collect();
+    // the if arm (4) and the code after the inner loop (10) stay inside the header's region
+    assert!(compiled.contains(&2), "{compiled:?}");
+    assert!(!compiled.contains(&4) && !compiled.contains(&10), "{compiled:?}");
+}
+
+#[cfg(feature = "jit")]
+#[test]
 fn jit_counts_only_hot_edges() {
     // threshold 0 would compile every leader if all counted; forward-only blocks must stay cold
     const PROG: &str = "
@@ -426,7 +457,7 @@ fn jit_counts_only_hot_edges() {
         .filter(|&pc| matches!(vm.jit.states[pc], compiler::engine::PcState::Compiled(_)))
         .collect();
     // loop header is hot via bnz; pc 0 is only ever reached at program start
-    assert!(compiled.contains(&2));
+    assert!(compiled.contains(&2), "{compiled:?} {:?}", vm.jit.jit.blacklisted_pcs.iter().enumerate().filter(|(_, b)| b.is_some()).collect::<Vec<_>>());
     assert!(!compiled.contains(&0));
 }
 

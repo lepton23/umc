@@ -378,8 +378,15 @@ pub(crate) fn lower_block<E: Emitter>(
     }
     let mut cx = Ctx::<E>::new(program, range.clone(), layout, table);
 
-    // only worth it when a back-edge lands on the entry, the prologue then runs once per entry, not per iteration
-    if cx.pc_label(range.start).is_some() {
+    // only worth it when the region loops, the prologue then runs once per entry, not per iteration
+    // any back edge counts now, loop regions can start with preheader code before the header
+    let loops = range.clone().any(|i| match &program[i] {
+        Instruction::Jmp(RegOrConstant::Const(t))
+        | Instruction::Bz(RegOrConstant::Const(t), _)
+        | Instruction::Bnz(RegOrConstant::Const(t), _) => (range.start..=i).contains(t),
+        _ => false,
+    });
+    if loops {
         // the last pair stays floating for bases written in the loop and aliases dropped at labels
         let bases = hoistable(program, range.clone(), PAIRS.len() - 1);
         for (k, base) in bases.into_iter().enumerate() {
@@ -640,9 +647,15 @@ fn num_op<E: Emitter>(
     }
 }
 
-fn not_lowered<E: Emitter>(cx: &Ctx<E>) -> Result<Flow, CompileError> {
+fn not_lowered<E: Emitter>(cx: &mut Ctx<E>) -> Result<Flow, CompileError> {
     // println!("Unsupported instruction for lowering as of now");
-    Err(cx.unsupported("instruction not lowered"))
+    // loop regions span cold paths too, so only refuse at the entry and interpret it elsewhere
+    // rather than blacklisting the whole loop (nothing has been emitted for this pc yet)
+    if cx.pc == cx.entry {
+        return Err(cx.unsupported("instruction not lowered"));
+    }
+    cx.exit(BlockExit::Interpret(cx.pc));
+    Ok(Flow::End)
 }
 
 #[cfg(test)]
