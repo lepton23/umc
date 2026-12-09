@@ -63,9 +63,15 @@ fn trampoline_saves_bases_and_jumps_to_entry() {
     assert_eq!(
         disasm(&e.finish().unwrap()),
         [
-            "stp x29, x30, [sp, #-0x20]!",
+            "stp x29, x30, [sp, #-0x80]!",
             "mov x29, sp",
             "stp x19, x20, [sp, #0x10]",
+            "stp x21, x22, [sp, #0x20]",
+            "str x23, [sp, #0x30]",
+            "stp d8, d9, [sp, #0x40]",
+            "stp d10, d11, [sp, #0x50]",
+            "stp d12, d13, [sp, #0x60]",
+            "stp d14, d15, [sp, #0x70]",
             "mov x19, x0",
             "mov x20, x1",
             "br x2",
@@ -80,8 +86,14 @@ fn exit_stub_restores_bases_and_returns() {
     assert_eq!(
         disasm(&e.finish().unwrap()),
         [
+            "ldp d14, d15, [sp, #0x70]",
+            "ldp d12, d13, [sp, #0x60]",
+            "ldp d10, d11, [sp, #0x50]",
+            "ldp d8, d9, [sp, #0x40]",
+            "ldr x23, [sp, #0x30]",
+            "ldp x21, x22, [sp, #0x20]",
             "ldp x19, x20, [sp, #0x10]",
-            "ldp x29, x30, [sp], #0x20",
+            "ldp x29, x30, [sp], #0x80",
             "ret"
         ]
     );

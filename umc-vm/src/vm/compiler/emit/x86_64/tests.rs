@@ -66,7 +66,25 @@ fn trampoline_saves_bases_and_jumps_to_entry() {
     let args = ["mov %rcx,%rbx", "mov %rdx,%r12", "jmp *%r8"];
     #[cfg(unix)]
     let args = ["mov %rdi,%rbx", "mov %rsi,%r12", "jmp *%rdx"];
-    let mut want = vec!["push %rbx", "push %r12", "sub $8,%rsp"];
+    let mut want = vec![
+        "push %rbx", "push %r12", "push %r13", "push %r14", "push %r15", "push %rbp", "push %rsi",
+        "push %rdi",
+    ];
+    // Win64 also saves the float pins xmm8-15
+    #[cfg(windows)]
+    want.extend([
+        "sub $0x88,%rsp",
+        "movdqu %xmm8,(%rsp)",
+        "movdqu %xmm9,0x10(%rsp)",
+        "movdqu %xmm10,0x20(%rsp)",
+        "movdqu %xmm11,0x30(%rsp)",
+        "movdqu %xmm12,0x40(%rsp)",
+        "movdqu %xmm13,0x50(%rsp)",
+        "movdqu %xmm14,0x60(%rsp)",
+        "movdqu %xmm15,0x70(%rsp)",
+    ]);
+    #[cfg(unix)]
+    want.push("sub $8,%rsp");
     want.extend(args);
     assert_eq!(disasm(&e.finish().unwrap()), want);
 }
@@ -75,10 +93,25 @@ fn trampoline_saves_bases_and_jumps_to_entry() {
 fn exit_stub_restores_bases_and_returns() {
     let mut e = X86Emitter::new();
     e.exit_stub();
-    assert_eq!(
-        disasm(&e.finish().unwrap()),
-        ["add $8,%rsp", "pop %r12", "pop %rbx", "ret"]
-    );
+    #[cfg(windows)]
+    let mut want = vec![
+        "movdqu (%rsp),%xmm8",
+        "movdqu 0x10(%rsp),%xmm9",
+        "movdqu 0x20(%rsp),%xmm10",
+        "movdqu 0x30(%rsp),%xmm11",
+        "movdqu 0x40(%rsp),%xmm12",
+        "movdqu 0x50(%rsp),%xmm13",
+        "movdqu 0x60(%rsp),%xmm14",
+        "movdqu 0x70(%rsp),%xmm15",
+        "add $0x88,%rsp",
+    ];
+    #[cfg(unix)]
+    let mut want = vec!["add $8,%rsp"];
+    want.extend([
+        "pop %rdi", "pop %rsi", "pop %rbp", "pop %r15", "pop %r14", "pop %r13", "pop %r12",
+        "pop %rbx", "ret",
+    ]);
+    assert_eq!(disasm(&e.finish().unwrap()), want);
 }
 
 #[test]

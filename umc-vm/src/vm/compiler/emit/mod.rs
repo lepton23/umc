@@ -16,6 +16,19 @@ const _: () = assert!(cfg!(target_endian = "little"));
 // Home registers will be used to cache values between blocks to avoid unnecessary loads
 pub const HOMES: [Tmp; 5] = [Tmp::H0, Tmp::H1, Tmp::H2, Tmp::H3, Tmp::H4];
 pub const FHOMES: [FTmp; 5] = [FTmp::H0, FTmp::H1, FTmp::H2, FTmp::H3, FTmp::H4];
+// pin registers hold one slot each for a whole loop region, separate from homes so views / cache keep theirs
+// only ever touched by mov_rr / fmov_rr and slot loads / stores, so backends need no other encodings
+pub const PINS: [Tmp; 3] = [Tmp::P0, Tmp::P1, Tmp::P2];
+pub const FPINS: [FTmp; 8] = [
+    FTmp::P0,
+    FTmp::P1,
+    FTmp::P2,
+    FTmp::P3,
+    FTmp::P4,
+    FTmp::P5,
+    FTmp::P6,
+    FTmp::P7,
+];
 
 #[cfg(target_arch = "aarch64")]
 pub type NativeEmitter = aarch64::ArmEmitter;
@@ -33,6 +46,9 @@ pub enum Tmp {
     H2,
     H3,
     H4,
+    P0,
+    P1,
+    P2,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FTmp {
@@ -44,6 +60,14 @@ pub enum FTmp {
     H2,
     H3,
     H4,
+    P0,
+    P1,
+    P2,
+    P3,
+    P4,
+    P5,
+    P6,
+    P7,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpWidth {
@@ -159,6 +183,8 @@ pub trait CoreEmitter: Sized {
     fn dispatch_static(&mut self, pc: u64, slot_addr: u64);
     // jump to address stored in slot
     fn dispatch_slot(&mut self, slot: FrameSlot, table_base: u64, len: u64);
+    // jump to address for pc in T0, or return T0 when it is out of table (Interpret bit / past end)
+    fn dispatch_t0(&mut self, table_base: u64, len: u64);
 
     fn finish(self) -> Result<Vec<u8>, EmitError>;
 }

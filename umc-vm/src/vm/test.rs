@@ -380,6 +380,31 @@ fn hot_mem_mov_loop() {
     assert_eq!(vm.inspect_uint::<u64>(2, u64::BITS), 49);
 }
 
+#[test]
+fn hot_pinned_loop_writes_back_at_exits() {
+    // counters and the float sum sit in loop pins: alloc is a host call mid-loop (flush then reload),
+    // the bz breaks out mid-loop through the flush stub, so dirty pins must reach RegState both ways
+    const PROG: &str = "
+        mov u64:0, #0
+        mov u64:1, #0
+        mov f64:0, #0.0
+    .LOOP:
+        alloc m:3, #8
+        add f64:0, f64:0, #1.5
+        add u64:1, u64:1, u64:0
+        add u64:0, u64:0, #1
+        sub u64:2, u64:0, #150
+        bz .OUT, u64:2
+        jmp .LOOP
+    .OUT:
+        mov u64:3, u64:1
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_uint::<u64>(0, u64::BITS), 150);
+    assert_eq!(vm.inspect_uint::<u64>(3, u64::BITS), (0..150u64).sum());
+    assert_eq!(vm.inspect_float::<f64>(0, 64), 225.0);
+}
+
 #[cfg(feature = "jit")]
 #[test]
 fn jit_only_compiles_block_leaders() {

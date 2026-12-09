@@ -249,6 +249,7 @@ pub(super) fn gep<E: Emitter>(
 }
 
 /// write T2 to a GEP temp without taking a home, it is almost never read again
+/// in a pinned loop region this is a register move, written back once at exit instead of every iteration
 fn store_temp<E: Emitter>(cx: &mut Ctx<E>, t: &Reg<SignedRegT>) {
     let slot = cx.layout.write_slot(JitReg::key(t));
     cx.store_slot(slot, Tmp::T2, OpWidth::W64);

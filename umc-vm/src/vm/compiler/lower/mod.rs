@@ -18,7 +18,7 @@ use umc_model::RegIndex;
 use umc_model::instructions::*;
 use umc_model::reg_model::{MemRegT, RegOrConstant, SignedRegT};
 
-use crate::vm::compiler::frame::{FrameSlot, MemKey};
+use crate::vm::compiler::frame::{FrameSlot, MemKey, SlotKey};
 use crate::vm::compiler::jit::Table;
 use crate::vm::compiler::{BlockExit, CompileError, frame::FrameLayout};
 use crate::vm::compiler::{INTERPRET_BIT, emit::*};
@@ -61,6 +61,14 @@ struct Ctx<'a, E: Emitter> {
     entry: usize,
     // label for each pc in entry..end that an in-block jump lands on
     pc_labels: Vec<Option<Label>>,
+    // loop region pins: (slot, reg, written in region), the slot lives in reg for the whole region
+    // reads / writes are register moves, the frame only catches up at exits and host calls (dirty write-back)
+    pins: Vec<(FrameSlot, Tmp, bool)>,
+    fpins: Vec<(FrameSlot, FTmp, bool)>,
+    // shared stub every exit goes through when there are pins: flush written pins, dispatch on T0
+    flush: Option<Label>,
+    // frame traffic per slot (int accesses, float accesses, written), a dry run's tally picks the pins
+    uses: FxHashMap<FrameSlot, (u32, u32, bool)>,
 }
 
 impl<'a, E: Emitter> Ctx<'a, E> {
@@ -109,6 +117,10 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             pc,
             entry: pc,
             pc_labels,
+            pins: Vec::new(),
+            fpins: Vec::new(),
+            flush: None,
+            uses: FxHashMap::default(),
         }
     }
 
@@ -131,6 +143,15 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         {
             return self.e.jump(l);
         }
+        // the pc (or Interpret bit) rides in T0 to the flush stub, which dispatches it like below
+        if let Some(flush) = self.flush {
+            let v = match to {
+                BlockExit::Goto(pc) => pc as u64,
+                BlockExit::Interpret(pc) => INTERPRET_BIT | pc as u64,
+            };
+            self.e.mov_imm(Tmp::T0, v, OpWidth::W64);
+            return self.e.jump(flush);
+        }
         match to {
             BlockExit::Goto(pc) if pc < self.table.len => {
                 self.e
@@ -143,6 +164,11 @@ impl<'a, E: Emitter> Ctx<'a, E> {
 
     /// return from compiled code, continuing at pc in slot
     fn exit_slot(&mut self, slot: FrameSlot) {
+        if let Some(flush) = self.flush {
+            // instr slots are never pinned, so the frame holds the target
+            self.e.load_slot(Tmp::T0, slot, OpWidth::W64);
+            return self.e.jump(flush);
+        }
         self.e
             .dispatch_slot(slot, self.table.base as u64, self.table.len as u64);
     }
@@ -172,6 +198,13 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             self.e.bind(label);
             self.exit(BlockExit::Interpret(pc));
         }
+        // fixed pin set, so one stub serves every exit: unwritten pins still match the frame and are skipped
+        if let Some(flush) = self.flush {
+            self.e.bind(flush);
+            self.flush_pins();
+            self.e
+                .dispatch_t0(self.table.base as u64, self.table.len as u64);
+        }
         Ok(Lowered {
             code: self.e.finish().map_err(CompileError::Emit)?,
         })
@@ -179,6 +212,10 @@ impl<'a, E: Emitter> Ctx<'a, E> {
 
     // wrapper functions for storing to slots to work with cache
     fn load_slot(&mut self, t: Tmp, slot: FrameSlot, w: OpWidth) {
+        self.count(slot, false, false);
+        if let Some(p) = self.pin_of(slot) {
+            return self.e.mov_rr(t, p, w);
+        }
         if let Some(h) = self.home_of(slot, w) {
             self.e.mov_rr(t, h, w);
         } else {
@@ -187,6 +224,10 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         }
     }
     fn fload_slot(&mut self, f: FTmp, slot: FrameSlot, w: OpWidth) {
+        self.count(slot, true, false);
+        if let Some(p) = self.fpin_of(slot) {
+            return self.e.fmov_rr(f, p, w);
+        }
         if let Some(h) = self.fhome_of(slot, w) {
             self.e.fmov_rr(f, h, w);
         } else {
@@ -195,14 +236,81 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         }
     }
     fn store_slot(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
+        self.count(slot, false, true);
         self.invalidate(slot);
         self.views[0].retain(|s| *s != slot);
         self.views[1].retain(|s| *s != slot);
+        // pinned: no write-through, the flush stub writes it back once at exit
+        if let Some(p) = self.pin_of(slot) {
+            return self.e.mov_rr(p, t, w);
+        }
         self.e.store_slot(slot, t, w);
     }
     fn fstore_slot(&mut self, slot: FrameSlot, f: FTmp, w: OpWidth) {
+        self.count(slot, true, true);
         self.finvalidate(slot);
+        if let Some(p) = self.fpin_of(slot) {
+            return self.e.fmov_rr(p, f, w);
+        }
         self.e.fstore_slot(slot, f, w);
+    }
+
+    fn pin_of(&self, slot: FrameSlot) -> Option<Tmp> {
+        self.pins.iter().find(|p| p.0 == slot).map(|p| p.1)
+    }
+    fn fpin_of(&self, slot: FrameSlot) -> Option<FTmp> {
+        self.fpins.iter().find(|p| p.0 == slot).map(|p| p.1)
+    }
+    fn count(&mut self, slot: FrameSlot, float: bool, write: bool) {
+        let u = self.uses.entry(slot).or_default();
+        if float {
+            u.1 += 1;
+        } else {
+            u.0 += 1;
+        }
+        u.2 |= write;
+    }
+
+    /// hottest int / float slots of a dry run, most frame accesses first
+    /// a slot accessed as both int and float (casts, bitwise float ops) stays in the frame,
+    /// pinning it to one register file would leave the other reading a stale frame
+    /// only plain value slots: instr / mem slots are also read by the emitter and host directly
+    fn choose_pins(&self) -> (Vec<(FrameSlot, Tmp, bool)>, Vec<(FrameSlot, FTmp, bool)>) {
+        let mut ranked: Vec<_> = self.uses.iter().map(|(&s, &u)| (s, u)).collect();
+        // slot index breaks ties so the choice doesn't depend on hash order
+        ranked.sort_unstable_by_key(|&(s, (i, f, _))| (Reverse(i + f), s.0));
+        let (mut pins, mut fpins) = (Vec::new(), Vec::new());
+        for (s, (i, f, written)) in ranked {
+            match self.layout.slots[s.0 as usize].key {
+                SlotKey::Unsigned { .. } | SlotKey::Signed { .. }
+                    if f == 0 && pins.len() < PINS.len() =>
+                {
+                    pins.push((s, PINS[pins.len()], written))
+                }
+                SlotKey::Float { .. } if i == 0 && fpins.len() < FPINS.len() => {
+                    fpins.push((s, FPINS[fpins.len()], written))
+                }
+                _ => {}
+            }
+        }
+        (pins, fpins)
+    }
+    // full 64 bits both ways so an unwritten pin round trips the slot unchanged
+    fn load_pins(&mut self) {
+        for &(s, p, _) in &self.pins {
+            self.e.load_slot(p, s, OpWidth::W64);
+        }
+        for &(s, p, _) in &self.fpins {
+            self.e.fload_slot(p, s, OpWidth::W64);
+        }
+    }
+    fn flush_pins(&mut self) {
+        for &(s, p, _) in self.pins.iter().filter(|p| p.2) {
+            self.e.store_slot(s, p, OpWidth::W64);
+        }
+        for &(s, p, _) in self.fpins.iter().filter(|p| p.2) {
+            self.e.fstore_slot(s, p, OpWidth::W64);
+        }
     }
     // host calls clobber caller-saved homes (r8 / r9, all of arm x11-15)
     // adn they can also write any slot through Arg::Frame
@@ -210,7 +318,10 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     // so clear cache and retain pinned mem addrs
     fn call_host(&mut self, f: usize, args: &[Arg]) {
         self.clear();
+        // host reads / writes the frame and clobbers caller-saved pins (SysV rsi / rdi / xmm), sync around it
+        self.flush_pins();
         self.e.call_host(f, args);
+        self.load_pins();
         for k in 0..PAIRS.len() {
             if self.pinned[k].is_some() {
                 self.pin(k);
@@ -252,6 +363,10 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     }
 
     fn bind(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
+        // a pinned slot already has a register, caching it in a home too would only waste one
+        if self.pin_of(slot).is_some() {
+            return;
+        }
         self.invalidate(slot);
 
         // skip any homes owned by live views (pinned ones always are)
@@ -271,6 +386,9 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         self.next_home = (i + 1) % 5;
     }
     fn fbind(&mut self, slot: FrameSlot, f: FTmp, w: OpWidth) {
+        if self.fpin_of(slot).is_some() {
+            return;
+        }
         self.finvalidate(slot);
         self.fhomes[self.next_fhome] = Some((slot, w));
         self.e.fmov_rr(fhome_from_idx(self.next_fhome), f, w);
@@ -376,8 +494,6 @@ pub(crate) fn lower_block<E: Emitter>(
     if range.is_empty() {
         return Err(CompileError::EmptyBlock { pc: range.start });
     }
-    let mut cx = Ctx::<E>::new(program, range.clone(), layout, table);
-
     // only worth it when the region loops, the prologue then runs once per entry, not per iteration
     // any back edge counts now, loop regions can start with preheader code before the header
     let loops = range.clone().any(|i| match &program[i] {
@@ -386,6 +502,33 @@ pub(crate) fn lower_block<E: Emitter>(
         | Instruction::Bnz(RegOrConstant::Const(t), _) => (range.start..=i).contains(t),
         _ => false,
     });
+
+    // dry run tallies frame traffic per slot to pick pins, its code is thrown away
+    // lowering is deterministic, so the real run makes the same slots and accesses
+    let pins = if loops {
+        let mut dry = Ctx::<E>::new(program, range.clone(), layout, table);
+        lower_range(&mut dry, program, range.clone(), loops)?;
+        dry.choose_pins()
+    } else {
+        Default::default()
+    };
+
+    let mut cx = Ctx::<E>::new(program, range.clone(), layout, table);
+    (cx.pins, cx.fpins) = pins;
+    if !cx.pins.is_empty() || !cx.fpins.is_empty() {
+        cx.flush = Some(cx.e.new_label());
+    }
+    lower_range(&mut cx, program, range, loops)?;
+    cx.finish()
+}
+
+/// prologue then every instruction of the region, shared by the dry and real runs
+fn lower_range<E: Emitter>(
+    cx: &mut Ctx<E>,
+    program: &[Instruction],
+    range: Range<usize>,
+    loops: bool,
+) -> Result<(), CompileError> {
     if loops {
         // the last pair stays floating for bases written in the loop and aliases dropped at labels
         let bases = hoistable(program, range.clone(), PAIRS.len() - 1);
@@ -399,6 +542,8 @@ pub(crate) fn lower_block<E: Emitter>(
             cx.pin(k);
         }
     }
+    // preheader: pins load once per entry, back edges land on the entry label bound after this
+    cx.load_pins();
 
     let mut pc = range.start;
     while pc < range.end {
@@ -411,24 +556,24 @@ pub(crate) fn lower_block<E: Emitter>(
         // look ahead for gep instructions
         // never fuse across a jump target, its label must be bound at its own pc
         let stop = cx.next_target(pc + 1).unwrap_or(range.end);
-        let fused = mem::gep(&mut cx, &program[pc..stop])?;
+        let fused = mem::gep(cx, &program[pc..stop])?;
         if fused > 0 {
             pc += fused;
             continue;
         }
         // peek ahead for select instruction patterns, it checks jump targets itself
         // since its own bz labels the instructions it fuses
-        let fused = select(&mut cx, &program[range.clone()], pc - range.start)?;
+        let fused = select(cx, &program[range.clone()], pc - range.start)?;
         if fused > 0 {
             pc += fused;
             continue;
         }
 
-        if let Flow::End = lower_instr(&mut cx, &program[pc])? {
+        if let Flow::End = lower_instr(cx, &program[pc])? {
             // no fallthrough: code after here is only reachable through an in-block jump
             match cx.next_target(pc + 1) {
                 Some(t) => pc = t,
-                None => return cx.finish(),
+                None => return Ok(()),
             }
             continue;
         }
@@ -437,7 +582,7 @@ pub(crate) fn lower_block<E: Emitter>(
 
     // fallthrough exit at end of block
     cx.exit(BlockExit::Goto(range.end));
-    cx.finish()
+    Ok(())
 }
 
 /// branch over a single mov, lowered as a cmov:

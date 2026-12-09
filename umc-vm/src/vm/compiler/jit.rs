@@ -48,6 +48,7 @@ impl Runtime {
     }
 }
 
+#[derive(Clone, Copy)] // lower_block builds a dry-run Ctx and a real one from it
 pub struct Table {
     pub base: usize,
     pub len: usize,

@@ -20,6 +20,8 @@ mod sys {
     pub(super) const ARGS: [AsmRegister64; 3] = [rcx, rdx, r8];
     pub(super) const CALL_ARGS: [AsmRegister64; 4] = [rcx, rdx, r8, r9];
     pub(super) const SHADOW: i32 = 32;
+    // xmm8-15 (float pins) are callee-saved on Win64
+    pub(super) const XMM_SAVE: i32 = 128;
 }
 
 #[cfg(unix)]
@@ -28,6 +30,7 @@ mod sys {
     pub(super) const ARGS: [AsmRegister64; 3] = [rdi, rsi, rdx];
     pub(super) const CALL_ARGS: [AsmRegister64; 4] = [rdi, rsi, rdx, rcx];
     pub(super) const SHADOW: i32 = 0;
+    pub(super) const XMM_SAVE: i32 = 0;
 }
 
 use sys::*;
@@ -42,6 +45,9 @@ pub(super) fn r64(t: Tmp) -> AsmRegister64 {
         Tmp::H2 => r13,
         Tmp::H3 => r14,
         Tmp::H4 => r15,
+        Tmp::P0 => rsi,
+        Tmp::P1 => rdi,
+        Tmp::P2 => rbp,
     }
 }
 
@@ -55,6 +61,9 @@ pub(super) fn r32(t: Tmp) -> AsmRegister32 {
         Tmp::H2 => r13d,
         Tmp::H3 => r14d,
         Tmp::H4 => r15d,
+        Tmp::P0 => esi,
+        Tmp::P1 => edi,
+        Tmp::P2 => ebp,
     }
 }
 
@@ -68,6 +77,9 @@ pub(super) fn reg16(t: Tmp) -> AsmRegister16 {
         Tmp::H2 => r13w,
         Tmp::H3 => r14w,
         Tmp::H4 => r15w,
+        Tmp::P0 => si,
+        Tmp::P1 => di,
+        Tmp::P2 => bp,
     }
 }
 
@@ -81,6 +93,9 @@ pub(super) fn reg8(t: Tmp) -> AsmRegister8 {
         Tmp::H2 => r13b,
         Tmp::H3 => r14b,
         Tmp::H4 => r15b,
+        Tmp::P0 => sil,
+        Tmp::P1 => dil,
+        Tmp::P2 => bpl,
     }
 }
 
@@ -94,6 +109,14 @@ pub(super) fn xmm(t: FTmp) -> AsmRegisterXmm {
         FTmp::H2 => xmm5,
         FTmp::H3 => xmm6,
         FTmp::H4 => xmm7,
+        FTmp::P0 => xmm8,
+        FTmp::P1 => xmm9,
+        FTmp::P2 => xmm10,
+        FTmp::P3 => xmm11,
+        FTmp::P4 => xmm12,
+        FTmp::P5 => xmm13,
+        FTmp::P6 => xmm14,
+        FTmp::P7 => xmm15,
     }
 }
 
@@ -161,12 +184,23 @@ impl CoreEmitter for X86Emitter {
     /// ABI aware methods
     fn trampoline(&mut self) {
         // push stack frame & membase, then non-callee-saved cache (home) regs, then mov args in from ARGS then JMP to arg 3
-        // 5 pushes means that stack remains 16-aligned so no need to adjust rsp
+        // pins rbp / rsi / rdi are pushed too (callee-saved on Win64, rbp on both), pushing on SysV is harmless
         record(&mut self.error, self.asm.push(FRAME_BASE));
         record(&mut self.error, self.asm.push(MEM_BASE));
         record(&mut self.error, self.asm.push(r13));
         record(&mut self.error, self.asm.push(r14));
         record(&mut self.error, self.asm.push(r15));
+        record(&mut self.error, self.asm.push(rbp));
+        record(&mut self.error, self.asm.push(rsi));
+        record(&mut self.error, self.asm.push(rdi));
+        // 8 pushes + return address leave rsp 8 off 16-alignment, the extra 8 realigns it for host calls
+        record(&mut self.error, self.asm.sub(rsp, XMM_SAVE + 8));
+        for i in 0..XMM_SAVE / 16 {
+            let r = self
+                .asm
+                .movdqu(xmmword_ptr(rsp + i * 16), xmm(FPINS[i as usize]));
+            record(&mut self.error, r);
+        }
         record(&mut self.error, self.asm.mov(FRAME_BASE, ARGS[0]));
         record(&mut self.error, self.asm.mov(MEM_BASE, ARGS[1]));
         record(&mut self.error, self.asm.jmp(ARGS[2]));
@@ -181,8 +215,18 @@ impl CoreEmitter for X86Emitter {
         self.load_slot(Tmp::T0, slot, OpWidth::W64);
         self.exit_stub();
     }
-    // pop stack & mem base & non-callee-saved home regs then return
+    // pop stack & mem base & non-callee-saved home regs then return, mirror of trampoline
     fn exit_stub(&mut self) {
+        for i in 0..XMM_SAVE / 16 {
+            let r = self
+                .asm
+                .movdqu(xmm(FPINS[i as usize]), xmmword_ptr(rsp + i * 16));
+            record(&mut self.error, r);
+        }
+        record(&mut self.error, self.asm.add(rsp, XMM_SAVE + 8));
+        record(&mut self.error, self.asm.pop(rdi));
+        record(&mut self.error, self.asm.pop(rsi));
+        record(&mut self.error, self.asm.pop(rbp));
         record(&mut self.error, self.asm.pop(r15));
         record(&mut self.error, self.asm.pop(r14));
         record(&mut self.error, self.asm.pop(r13));
@@ -240,6 +284,10 @@ impl CoreEmitter for X86Emitter {
     }
     fn dispatch_slot(&mut self, slot: FrameSlot, table_base: u64, len: u64) {
         self.load_slot(Tmp::T0, slot, OpWidth::W64);
+        self.dispatch_t0(table_base, len);
+    }
+    // split out of dispatch_slot so a region's flush stub can dispatch whatever exit is in T0
+    fn dispatch_t0(&mut self, table_base: u64, len: u64) {
         record(&mut self.error, self.asm.mov(r11, len));
         record(&mut self.error, self.asm.cmp(r64(Tmp::T0), r11));
         let ret = self.new_label();

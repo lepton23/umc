@@ -29,6 +29,10 @@ pub(super) fn reg(t: Tmp) -> u8 {
         Tmp::H2 => 13,
         Tmp::H3 => 14,
         Tmp::H4 => 15,
+        // pins are callee-saved x21-x23, saved by the trampoline
+        Tmp::P0 => 21,
+        Tmp::P1 => 22,
+        Tmp::P2 => 23,
     }
 }
 
@@ -42,6 +46,15 @@ pub(super) fn freg(t: FTmp) -> u8 {
         FTmp::H2 => 5,
         FTmp::H3 => 6,
         FTmp::H4 => 7,
+        // float pins d8-d15, low 64 bits callee-saved
+        FTmp::P0 => 8,
+        FTmp::P1 => 9,
+        FTmp::P2 => 10,
+        FTmp::P3 => 11,
+        FTmp::P4 => 12,
+        FTmp::P5 => 13,
+        FTmp::P6 => 14,
+        FTmp::P7 => 15,
     }
 }
 
@@ -116,9 +129,16 @@ impl CoreEmitter for ArmEmitter {
 
     fn trampoline(&mut self) {
         arm!(self.ops
-            ; stp x29, x30, [sp, #-32]!
+            ; stp x29, x30, [sp, #-128]!
             ; mov x29, sp
             ; stp X(FRAME_BASE), X(MEM_BASE), [sp, #16]
+            // pin regs x21-x23 and d8-d15 are callee-saved
+            ; stp x21, x22, [sp, #32]
+            ; str x23, [sp, #48]
+            ; stp d8, d9, [sp, #64]
+            ; stp d10, d11, [sp, #80]
+            ; stp d12, d13, [sp, #96]
+            ; stp d14, d15, [sp, #112]
             ; mov X(FRAME_BASE), x0
             ; mov X(MEM_BASE), x1
             ; br x2
@@ -134,8 +154,14 @@ impl CoreEmitter for ArmEmitter {
     }
     fn exit_stub(&mut self) {
         arm!(self.ops
+            ; ldp d14, d15, [sp, #112]
+            ; ldp d12, d13, [sp, #96]
+            ; ldp d10, d11, [sp, #80]
+            ; ldp d8, d9, [sp, #64]
+            ; ldr x23, [sp, #48]
+            ; ldp x21, x22, [sp, #32]
             ; ldp X(FRAME_BASE), X(MEM_BASE), [sp, #16]
-            ; ldp x29, x30, [sp], #32
+            ; ldp x29, x30, [sp], #128
             ; ret
         );
     }
@@ -183,6 +209,10 @@ impl CoreEmitter for ArmEmitter {
     }
     fn dispatch_slot(&mut self, slot: FrameSlot, table_base: u64, len: u64) {
         self.load_slot(Tmp::T0, slot, OpWidth::W64);
+        self.dispatch_t0(table_base, len);
+    }
+    // split out of dispatch_slot so a region's flush stub can dispatch whatever exit is in T0
+    fn dispatch_t0(&mut self, table_base: u64, len: u64) {
         mov_imm64(&mut self.ops, 16, table_base);
         mov_imm64(&mut self.ops, 17, len);
         arm!(self.ops ; cmp x0, x17);
