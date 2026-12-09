@@ -29,6 +29,9 @@ done
 shift $((OPTIND - 1))
 
 command -v perf >/dev/null || { echo "Error: needs perf" >&2; exit 1; }
+# event sets differ between CPU models (e.g. no resource_stalls.rob on newer Intel): count only the ones this CPU has
+have=$(for e in ${events//,/ }; do perf stat -e "$e" true >/dev/null 2>&1 && printf '%s,' "$e" || echo "Note: no event $e on this CPU, its column will be '-'" >&2; done)
+have=${have%,}
 
 mkdir -p bench-results
 csv="bench-results/perf-$variant-$(date +%Y%m%d-%H%M%S).csv"
@@ -62,7 +65,7 @@ for ds in $datasets; do
                 for cfg in native umc wasm; do
                         echo "=== $b $ds $cfg ===" >&2
                         read -ra argv <<<"${cmd[$cfg]}"
-                        if ! perf stat -x, -o "$tmp" -r "$runs" -e "$events" taskset -c "$cpu" "${argv[@]}" >/dev/null 2>&1; then
+                        if ! perf stat -x, -o "$tmp" -r "$runs" -e "$have" taskset -c "$cpu" "${argv[@]}" >/dev/null 2>&1; then
                                 echo "  failed or missing (run translate_polybench.sh?)" >&2; continue
                         fi
                         # perf -x, lines: value,unit,event,...; "<not supported>" etc. become empty
@@ -77,10 +80,11 @@ done
 # columns: 1 bench 2 ds 3 cfg 4 cycles 5 instr 6 sb 7 rob 8 l3miss 9 pend 10 pend_cycles
 awk -F, '
 function d(a, b) { return b > 0 ? a / b : 0 }
+function pct(a, b) { return (a == "" || b <= 0) ? "-" : sprintf("%.1f%%", 100 * a / b) }
 NR == 1 { printf "%-14s %-10s %-7s %14s %14s %6s %7s %7s %8s %6s\n", "benchmark", "dataset", "config", "cycles", "instr", "IPC", "sb%", "rob%", "l3miss%", "MLP"; next }
 {
-        printf "%-14s %-10s %-7s %14.0f %14.0f %6.2f %6.1f%% %6.1f%% %7.1f%% %6.2f\n", $1, $2, $3, $4, $5,
-                d($5, $4), 100 * d($6, $4), 100 * d($7, $4), 100 * d($8, $4), d($9, $10)
+        printf "%-14s %-10s %-7s %14.0f %14.0f %6.2f %7s %7s %8s %6s\n", $1, $2, $3, $4, $5,
+                d($5, $4), pct($6, $4), pct($7, $4), pct($8, $4), ($9 == "" || $10 <= 0) ? "-" : sprintf("%.2f", $9 / $10)
         k = $1 SUBSEP $2; cyc[k, $3] = $4; ins[k, $3] = $5
         if ($3 == "wasm")
                 printf "%-14s %-10s UMC/Wasm: instructions %.2fx, cycles %.2fx\n\n", $1, $2, d(ins[k, "umc"], $5), d(cyc[k, "umc"], $4)
