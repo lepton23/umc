@@ -3,7 +3,7 @@
 #   - UMC/Wasm instruction ratio flat across sizes while the cycle ratio grows => stalls, not extra work
 #   - sb% / rob% / l3miss% = resource_stalls.sb / .rob / cycle_activity.stalls_l3_miss as % of cycles
 #   - MLP = l1d_pend_miss.pending / l1d_pend_miss.pending_cycles = average L1D misses in flight
-# Intel-only events. Run "./benchmark.sh -J -d DATASET" for each dataset first: it builds the native binaries and .cwasm files used here.
+# Intel-only events. Builds missing native binaries and .cwasm files itself (same commands as benchmark.sh).
 # Usage: ./bench-perf.sh [-d "MEDIUM LARGE EXTRALARGE"] [-r runs] [-v phis|no-phis] [-c cpu] [benchmark ...]
 
 set -euo pipefail
@@ -12,6 +12,7 @@ datasets="MEDIUM LARGE EXTRALARGE"
 runs=3
 variant=phis
 cpu=0
+root="$HOME/PolyBenchC-4.2.1"
 umc_run="${UMC_RUN:-./target/release/umc-vm}"
 wasm_run="${WASM_RUN:-wasmtime run}"
 events=cycles,instructions,resource_stalls.sb,resource_stalls.rob,cycle_activity.stalls_l3_miss,l1d_pend_miss.pending,l1d_pend_miss.pending_cycles
@@ -40,7 +41,19 @@ for ds in $datasets; do
         if (( $# )); then benches=("$@"); else
                 benches=(); for f in "$progs/$variant"/*.umb; do benches+=("$(basename "$f" .umb)"); done
         fi
+        mkdir -p "$build/native/$variant" "$build/wasm/$variant"
+        po="$build/native/polybench.o"
+        [[ -f $po ]] || clang-19 -O2 -fno-builtin -DPOLYBENCH_DUMP_ARRAYS -I "$root/utilities" -c "$root/utilities/polybench.c" -o "$po"
         for b in "${benches[@]}"; do
+                # build missing artifacts the same way benchmark.sh does, without running anything
+                bc=./polybench-output/$ds/$variant/$b.bc exe=$build/native/$variant/$b
+                if [[ -f $bc && ( ! -x $exe || $bc -nt $exe ) ]]; then
+                        llc-19 -O2 -relocation-model=pic -filetype=obj "$bc" -o "$exe.o" && clang-19 "$exe.o" "$po" -lm -o "$exe" || true
+                fi
+                w=$progs/wasm/$variant/$b.wasm cw=$build/wasm/$variant/$b.cwasm
+                if [[ -f $w && ( ! -f $cw || $w -nt $cw ) ]]; then
+                        wasmtime compile -o "$cw" "$w" || true
+                fi
                 declare -A cmd=(
                         [native]="$build/native/$variant/$b"
                         [umc]="$umc_run $progs/$variant/$b.umb"
@@ -50,7 +63,7 @@ for ds in $datasets; do
                         echo "=== $b $ds $cfg ===" >&2
                         read -ra argv <<<"${cmd[$cfg]}"
                         if ! perf stat -x, -o "$tmp" -r "$runs" -e "$events" taskset -c "$cpu" "${argv[@]}" >/dev/null 2>&1; then
-                                echo "  failed or missing (built by benchmark.sh -J -d $ds?)" >&2; continue
+                                echo "  failed or missing (run translate_polybench.sh?)" >&2; continue
                         fi
                         # perf -x, lines: value,unit,event,...; "<not supported>" etc. become empty
                         awk -F, -v p="$b,$ds,$cfg" -v ev="$events" '
