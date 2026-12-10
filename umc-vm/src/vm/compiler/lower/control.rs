@@ -39,33 +39,50 @@ pub(super) fn jal<E: Emitter>(
     Ok(Flow::End)
 }
 
-/// bz (cond Eq) / bnz (cond Ne): go to target if op cond 0, else the next instruction
+/// bz (cond Eq) / bnz (cond Ne): go to target if op cond 0, else fall through to the next instruction
+/// fallthrough stays inline (Flow::Next) so it needs no label, and keeps the home / view cache a label would clear
 pub(super) fn branch_zero<E: Emitter, RT: JitInt>(
     cx: &mut Ctx<E>,
     cond: CmpCond,
     target: &RegOrConstant<InstrRegT>,
     op: &RegOrConstant<RT>,
 ) -> Result<Flow, CompileError> {
-    let next = cx.pc + 1;
     match op {
         // constant operand is just plain jump as outcome is known at compile time
         RegOrConstant::Const(c) => {
             let taken = (RT::imm_bits(c) == 0) == (cond == CmpCond::Eq);
-            if taken {
-                exit_to(cx, target);
-            } else {
-                cx.exit(BlockExit::Goto(next));
+            if !taken {
+                return Ok(Flow::Next);
             }
+            exit_to(cx, target);
+            Ok(Flow::End)
         }
         RegOrConstant::Reg(r) => {
             let w = cx.width(r.width)?;
             cx.load_reg(r, Tmp::T0, w);
-            let taken = cx.e.new_label();
-            cx.e.branch_cmp(cond, Tmp::T0, Src::Imm(0), w, RT::SIGNEDNESS, taken);
-            cx.exit(BlockExit::Goto(next)); // not taken
-            cx.e.bind(taken);
-            exit_to(cx, target);
+            let in_block = match target {
+                RegOrConstant::Const(t) => cx.pc_label(*t),
+                RegOrConstant::Reg(_) => None,
+            };
+            match in_block {
+                // one jcc straight to the target, instead of jcc + jmp next + jmp target
+                Some(l) => {
+                    cx.e.branch_cmp(cond, Tmp::T0, Src::Imm(0), w, RT::SIGNEDNESS, l)
+                }
+                // leaving the block: skip the exit when not taken
+                None => {
+                    let not = if cond == CmpCond::Eq {
+                        CmpCond::Ne
+                    } else {
+                        CmpCond::Eq
+                    };
+                    let skip = cx.e.new_label();
+                    cx.e.branch_cmp(not, Tmp::T0, Src::Imm(0), w, RT::SIGNEDNESS, skip);
+                    exit_to(cx, target);
+                    cx.e.bind(skip);
+                }
+            }
+            Ok(Flow::Next)
         }
     }
-    Ok(Flow::End)
 }
