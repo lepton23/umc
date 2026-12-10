@@ -87,16 +87,14 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         };
         for i in range.clone() {
             match &program[i] {
-                Instruction::Jmp(t) | Instruction::Jal(t, _) => {
+                // branch fallthrough is lowered inline (control::branch_zero), so only real targets get labels
+                Instruction::Jmp(t)
+                | Instruction::Jal(t, _)
+                | Instruction::Bz(t, _)
+                | Instruction::Bnz(t, _) => {
                     if let RegOrConstant::Const(t) = t {
                         mark(*t);
                     }
-                }
-                Instruction::Bz(t, _) | Instruction::Bnz(t, _) => {
-                    if let RegOrConstant::Const(t) = t {
-                        mark(*t);
-                    }
-                    mark(i + 1); // not-taken path
                 }
                 _ => {}
             }
@@ -626,7 +624,7 @@ fn select<E: Emitter>(
             return Ok(0);
         }
     }
-    // the guarded mov is labelled by our bz's fallthrough, any other jump into it needs the branch
+    // any other jump into the guarded mov needs the branch
     let mid = bz + 1;
     let jumped_into = block.iter().any(|ins| match ins {
         Instruction::Jmp(RegOrConstant::Const(p))
