@@ -43,7 +43,7 @@ fn slot<E: Emitter>(
     Ok(cx.layout.read_slot(FloatRegT::key(r)))
 }
 
-fn load<E: Emitter>(
+pub(super) fn load<E: Emitter>(
     cx: &mut Ctx<E>,
     op: &RegOrConstant<FloatRegT>,
     t: FTmp,

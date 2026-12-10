@@ -505,6 +505,31 @@ mod tests {
     }
 
     #[test]
+    fn native_int_and_float_resize_casts_match_rust_as() {
+        const PROG: &str = "
+            cast f32:1, u32:0
+            cast f64:1, u8:1
+            cast f32:2, f64:0
+            cast f64:2, i64:2
+            cast f64:3, u64:3
+        ";
+        let prog = assemble_prog(PROG).unwrap();
+        let (exit, st) = run_on(&prog.instructions, |st| {
+            st.store_prim(unsigned(0, 32), u32::MAX);
+            st.store_prim(unsigned(1, 8), 200u8);
+            st.store_prim(f64_reg(0), 0.1f64);
+            st.store_prim(Reg::<SignedRegT> { index: 2, width: 64 }, -5i64);
+            st.store_prim(u64_reg(3), u64::MAX);
+        });
+        assert_eq!(exit, BlockExit::Goto(5));
+        assert_eq!(readf::<f32>(&st, f32_reg(1)), u32::MAX as f32);
+        assert_eq!(readf::<f64>(&st, f64_reg(1)), 200.0);
+        assert_eq!(readf::<f32>(&st, f32_reg(2)), 0.1f64 as f32);
+        assert_eq!(readf::<f64>(&st, f64_reg(2)), -5.0);
+        assert_eq!(readf::<f64>(&st, f64_reg(3)), u64::MAX as f64); // host path
+    }
+
+    #[test]
     fn float_div_by_zero_is_inf() {
         let (exit, state) = run_f64("div f64:1, f64:0, #0.0\n", &[(0, 1.0)]);
         assert_eq!(exit, BlockExit::Goto(1));

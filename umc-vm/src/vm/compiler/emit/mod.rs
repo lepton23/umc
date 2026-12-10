@@ -266,6 +266,11 @@ pub trait FloatEmitter {
     // dst = dst op rhs
     fn falu(&mut self, op: FAluOp, dst: FTmp, rhs: FTmp, w: OpWidth);
     fn fset_cmp(&mut self, dst: Tmp, cond: CmpCond, lhs: FTmp, rhs: FTmp, w: OpWidth);
+
+    // dst (width w) = src (the other width), rounding to nearest
+    fn fcvt(&mut self, dst: FTmp, src: FTmp, w: OpWidth);
+    // dst (width w) = signed int src read at src_w
+    fn cvt_from_int(&mut self, dst: FTmp, src: Tmp, src_w: OpWidth, w: OpWidth);
 }
 
 /// everything lowering needs from backend

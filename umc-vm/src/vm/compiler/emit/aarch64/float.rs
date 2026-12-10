@@ -102,4 +102,21 @@ impl FloatEmitter for ArmEmitter {
             Ge => arm!(self.ops ; cset X(d), hs),
         }
     }
+
+    fn fcvt(&mut self, dst: FTmp, src: FTmp, w: OpWidth) {
+        let (d, s) = (freg(dst), freg(src));
+        match w {
+            OpWidth::W64 => arm!(self.ops ; fcvt D(d), S(s)),
+            OpWidth::W32 => arm!(self.ops ; fcvt S(d), D(s)),
+        }
+    }
+    fn cvt_from_int(&mut self, dst: FTmp, src: Tmp, src_w: OpWidth, w: OpWidth) {
+        let (d, s) = (freg(dst), reg(src));
+        match (w, src_w) {
+            (OpWidth::W64, OpWidth::W64) => arm!(self.ops ; scvtf D(d), X(s)),
+            (OpWidth::W64, OpWidth::W32) => arm!(self.ops ; scvtf D(d), W(s)),
+            (OpWidth::W32, OpWidth::W64) => arm!(self.ops ; scvtf S(d), X(s)),
+            (OpWidth::W32, OpWidth::W32) => arm!(self.ops ; scvtf S(d), W(s)),
+        }
+    }
 }

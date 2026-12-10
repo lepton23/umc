@@ -1,4 +1,4 @@
-//! Casts: int <-> int natively, anything touching a float through jit_num_cast
+//! Casts: native except float -> int and u64 -> float, which go through jit_num_cast
 
 use umc_model::instructions::{ResizeCast, SimpleCast};
 use umc_model::reg_model::{FloatRegT, Reg, RegOrConstant};
@@ -16,10 +16,7 @@ pub(super) fn cast<E: Emitter>(cx: &mut Ctx<E>, c: &SimpleCast) -> Result<Flow, 
         SimpleCast::Resize(ResizeCast::Signed(d, s)) => int_to_int(cx, d, s),
         SimpleCast::IgnoreSigned(c) => int_to_int(cx, c.dst(), c.from()),
         SimpleCast::AddSign(c) => int_to_int(cx, c.dst(), c.from()),
-        SimpleCast::Resize(ResizeCast::Float(d, s)) => {
-            let src = float_src(cx, s)?;
-            to_float(cx, d, src)
-        }
+        SimpleCast::Resize(ResizeCast::Float(d, s)) => float_to_float(cx, d, s),
         SimpleCast::USink(c) => {
             let src = float_src(cx, c.from())?;
             to_int(cx, c.dst(), src)
@@ -28,15 +25,56 @@ pub(super) fn cast<E: Emitter>(cx: &mut Ctx<E>, c: &SimpleCast) -> Result<Flow, 
             let src = float_src(cx, c.from())?;
             to_int(cx, c.dst(), src)
         }
-        SimpleCast::UBuoy(c) => {
+        // u64 has no native signed convert, stays on the host
+        SimpleCast::UBuoy(c) if c.from().width().is_none_or(|b| b > 32) => {
             let src = int_src(cx, c.from())?;
             to_float(cx, c.dst(), src)
         }
-        SimpleCast::IBuoy(c) => {
-            let src = int_src(cx, c.from())?;
-            to_float(cx, c.dst(), src)
-        }
+        SimpleCast::UBuoy(c) => int_to_float(cx, c.dst(), c.from()),
+        SimpleCast::IBuoy(c) => int_to_float(cx, c.dst(), c.from()),
     }
+}
+
+fn float_to_float<E: Emitter>(
+    cx: &mut Ctx<E>,
+    dst: &Reg<FloatRegT>,
+    s: &RegOrConstant<FloatRegT>,
+) -> Result<Flow, CompileError> {
+    let w = float::fwidth(cx, dst.width)?;
+    let sw = float::fwidth(cx, s.width().unwrap_or(64))?;
+    float::load(cx, s, FTmp::F0, sw)?;
+    if sw != w {
+        cx.e.fcvt(FTmp::F0, FTmp::F0, w);
+    }
+    store_float(cx, dst, w)
+}
+
+// signed, or unsigned up to 32 bits
+fn int_to_float<E: Emitter, RT: JitInt>(
+    cx: &mut Ctx<E>,
+    dst: &Reg<FloatRegT>,
+    s: &RegOrConstant<RT>,
+) -> Result<Flow, CompileError> {
+    let w = float::fwidth(cx, dst.width)?;
+    let sw = cx.width(s.width().unwrap_or(64))?;
+    cx.load(s, Tmp::T0, sw);
+    // W32 loads zero extend, so an unsigned source converts exactly as i64
+    let cw = match RT::SIGNEDNESS {
+        Signedness::Unsigned => OpWidth::W64,
+        Signedness::Signed => sw,
+    };
+    cx.e.cvt_from_int(FTmp::F0, Tmp::T0, cw, w);
+    store_float(cx, dst, w)
+}
+
+fn store_float<E: Emitter>(
+    cx: &mut Ctx<E>,
+    dst: &Reg<FloatRegT>,
+    w: OpWidth,
+) -> Result<Flow, CompileError> {
+    let d = cx.layout.write_slot(FloatRegT::key(dst));
+    cx.fstore_slot(d, FTmp::F0, w);
+    Ok(Flow::Next)
 }
 
 fn bits(w: OpWidth) -> u64 {
@@ -90,7 +128,7 @@ fn int_src<E: Emitter, RT: JitInt>(
     Ok(int_kind::<RT>() | bits(w))
 }
 
-// shortcut: host call per float cast, upgrade to cvt / fcvtz* in the emitters if casts show up hot
+// shortcut: host call for float -> int (saturating, NaN -> 0) and u64 -> float, upgrade with cvtt* / fcvtz* plus fixups if hot
 fn call<E: Emitter>(cx: &mut Ctx<E>, src: u64, dst: u64) {
     let f = jit_num_cast as *const () as usize;
     cx.call_host(f, &[Arg::Tmp(Tmp::T0), Arg::Imm(src), Arg::Imm(dst)]);

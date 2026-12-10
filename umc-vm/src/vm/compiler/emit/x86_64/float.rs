@@ -100,6 +100,24 @@ impl FloatEmitter for X86Emitter {
         record(&mut self.error, r);
         record(&mut self.error, self.asm.movzx(r32(dst), d));
     }
+
+    fn fcvt(&mut self, dst: FTmp, src: FTmp, w: OpWidth) {
+        let r = match w {
+            OpWidth::W64 => self.asm.cvtss2sd(xmm(dst), xmm(src)),
+            OpWidth::W32 => self.asm.cvtsd2ss(xmm(dst), xmm(src)),
+        };
+        record(&mut self.error, r);
+    }
+    fn cvt_from_int(&mut self, dst: FTmp, src: Tmp, src_w: OpWidth, w: OpWidth) {
+        let a = &mut self.asm;
+        let r = match (w, src_w) {
+            (OpWidth::W64, OpWidth::W64) => a.cvtsi2sd(xmm(dst), r64(src)),
+            (OpWidth::W64, OpWidth::W32) => a.cvtsi2sd(xmm(dst), r32(src)),
+            (OpWidth::W32, OpWidth::W64) => a.cvtsi2ss(xmm(dst), r64(src)),
+            (OpWidth::W32, OpWidth::W32) => a.cvtsi2ss(xmm(dst), r32(src)),
+        };
+        record(&mut self.error, r);
+    }
 }
 
 /// ALU 64bit float helper func
