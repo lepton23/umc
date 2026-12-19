@@ -111,6 +111,18 @@ pub enum CmpCond {
     Gt,
     Ge,
 }
+impl CmpCond {
+    pub fn negate(self) -> Self {
+        match self {
+            CmpCond::Eq => CmpCond::Ne,
+            CmpCond::Ne => CmpCond::Eq,
+            CmpCond::Lt => CmpCond::Ge,
+            CmpCond::Ge => CmpCond::Lt,
+            CmpCond::Le => CmpCond::Gt,
+            CmpCond::Gt => CmpCond::Le,
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signedness {
     Unsigned,

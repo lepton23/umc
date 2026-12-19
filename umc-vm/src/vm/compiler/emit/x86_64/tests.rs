@@ -183,14 +183,13 @@ fn mov_imm_w32_truncates_sign_extended() {
 fn truncate_and_sign_extend_use_shift_pairs() {
     let mut e = X86Emitter::new();
     e.truncate_unsigned(Tmp::T0, 8, OpWidth::W64);
-    e.truncate_unsigned(Tmp::T0, 32, OpWidth::W32); // natural width -> nop
+    e.truncate_unsigned(Tmp::T0, 32, OpWidth::W32); // natural width -> nothing emitted
     e.sign_extend(Tmp::T1, 16, OpWidth::W32);
     assert_eq!(
         disasm(&e.finish().unwrap()),
         [
             "shl $0x38,%rax",
             "shr $0x38,%rax",
-            "nop",
             "shl $0x10,%ecx",
             "sar $0x10,%ecx"
         ]

@@ -272,7 +272,8 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     /// hottest int / float slots of a dry run, most frame accesses first
     /// a slot accessed as both int and float (casts, bitwise float ops) stays in the frame,
     /// pinning it to one register file would leave the other reading a stale frame
-    /// only plain value slots: instr / mem slots are also read by the emitter and host directly
+    /// value and mem offset slots only: instr slots are read by dispatch_slot and mem block slots by pin(),
+    /// both straight from the frame; host calls are fine since call_host flushes and reloads pins
     fn choose_pins(&self) -> (Vec<(FrameSlot, Tmp, bool)>, Vec<(FrameSlot, FTmp, bool)>) {
         let mut ranked: Vec<_> = self.uses.iter().map(|(&s, &u)| (s, u)).collect();
         // slot index breaks ties so the choice doesn't depend on hash order
@@ -280,7 +281,7 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         let (mut pins, mut fpins) = (Vec::new(), Vec::new());
         for (s, (i, f, written)) in ranked {
             match self.layout.slots[s.0 as usize].key {
-                SlotKey::Unsigned { .. } | SlotKey::Signed { .. }
+                SlotKey::Unsigned { .. } | SlotKey::Signed { .. } | SlotKey::MemOffset { .. }
                     if f == 0 && pins.len() < PINS.len() =>
                 {
                     pins.push((s, PINS[pins.len()], written))
@@ -559,6 +560,11 @@ fn lower_range<E: Emitter>(
             pc += fused;
             continue;
         }
+        let fused = cmp_branch(cx, &program[pc..stop])?;
+        if fused > 0 {
+            pc += fused;
+            continue;
+        }
         // peek ahead for select instruction patterns, it checks jump targets itself
         // since its own bz labels the instructions it fuses
         let fused = select(cx, &program[range.clone()], pc - range.start)?;
@@ -581,6 +587,33 @@ fn lower_range<E: Emitter>(
     // fallthrough exit at end of block
     cx.exit(BlockExit::Goto(range.end));
     Ok(())
+}
+
+/// int compare into a flag then bz / bnz on that flag (loop back edges), branching on the compare's operands
+/// `rest` stops before the next jump target, so nothing can land on the branch and skip the compare
+fn cmp_branch<E: Emitter>(cx: &mut Ctx<E>, rest: &[Instruction]) -> Result<usize, CompileError> {
+    let (if_set, target, flag) = match rest.get(1) {
+        Some(Instruction::Bnz(t, CompareToZero::Unsigned(RegOrConstant::Reg(f)))) => (true, t, f),
+        Some(Instruction::Bz(t, CompareToZero::Unsigned(RegOrConstant::Reg(f)))) => (false, t, f),
+        _ => return Ok(0),
+    };
+    let Some(Instruction::Compare {
+        cond,
+        params: CompareParams { dst, args },
+    }) = rest.first()
+    else {
+        return Ok(0);
+    };
+    if dst != flag {
+        return Ok(0);
+    }
+    let b = Some((if_set, target));
+    match args {
+        ConsistentComparison::UnsignedCompare(l, r) => int::compare(cx, cond, dst, l, r, b)?,
+        ConsistentComparison::SignedCompare(l, r) => int::compare(cx, cond, dst, l, r, b)?,
+        _ => return Ok(0),
+    };
+    Ok(2)
 }
 
 /// branch over a single mov, lowered as a cmov:
@@ -683,7 +716,7 @@ fn lower_instr<E: Emitter>(cx: &mut Ctx<E>, instr: &Instruction) -> Result<Flow,
                     dst,
                     args: ConsistentComparison::UnsignedCompare(lhs, rhs),
                 },
-        } => int::compare(cx, cond, dst, lhs, rhs),
+        } => int::compare(cx, cond, dst, lhs, rhs, None),
         Instruction::Compare {
             cond,
             params:
@@ -691,7 +724,7 @@ fn lower_instr<E: Emitter>(cx: &mut Ctx<E>, instr: &Instruction) -> Result<Flow,
                     dst,
                     args: ConsistentComparison::SignedCompare(lhs, rhs),
                 },
-        } => int::compare(cx, cond, dst, lhs, rhs),
+        } => int::compare(cx, cond, dst, lhs, rhs, None),
         Instruction::Compare {
             cond,
             params:

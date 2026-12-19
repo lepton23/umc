@@ -2,10 +2,10 @@
 
 use umc_model::RegWidth;
 use umc_model::instructions::{AnySingleReg, BinaryCondition, ShiftParams};
-use umc_model::reg_model::{Reg, RegOrConstant, SignedRegT, UnsignedRegT};
+use umc_model::reg_model::{InstrRegT, Reg, RegOrConstant, SignedRegT, UnsignedRegT};
 
 use super::operand::JitReg;
-use super::{Ctx, Flow};
+use super::{Ctx, Flow, control};
 use crate::vm::compiler::bridge::jit_isqrt;
 use crate::vm::compiler::emit::*;
 use crate::vm::compiler::{BlockExit, CompileError};
@@ -81,6 +81,20 @@ pub(super) fn binop<E: Emitter, RT: JitInt>(
     rhs: &RegOrConstant<RT>,
 ) -> Result<Flow, CompileError> {
     let w = cx.width(dst.width)?;
+    // dst = dst op rhs on a pinned dst (loop counters): compute in the pin, no T0 round trip
+    // natural widths only, as they need no wrap; div / mod are tied to rax / rdx
+    let key = RT::key(dst);
+    if matches!(lhs, RegOrConstant::Reg(l) if RT::key(l) == key)
+        && matches!(dst.width, 32 | 64)
+        && !matches!(op, AluOp::Div | AluOp::Mod)
+        && let Some(p) = Some(cx.layout.read_slot(key)).and_then(|s| cx.pin_of(s))
+    {
+        let rhs = cx.src(rhs, Tmp::T1, w);
+        cx.e.alu(op, p, p, rhs, w, RT::SIGNEDNESS);
+        let slot = cx.layout.write_slot(key);
+        cx.store_slot(slot, p, w); // bookkeeping only, the move to itself is elided
+        return Ok(Flow::Next);
+    }
     // lhs -> T0, rhs -> T1 / immediate, result in T0
     cx.load(lhs, Tmp::T0, w);
     let rhs = cx.src(rhs, Tmp::T1, w);
@@ -156,12 +170,20 @@ pub(super) fn compare<E: Emitter, RT: JitInt>(
     dst: &Reg<UnsignedRegT>,
     lhs: &RegOrConstant<RT>,
     rhs: &RegOrConstant<RT>,
+    // fused bz (false) / bnz (true) on dst: branch straight on the operands, not a reload + test of the flag
+    branch: Option<(bool, &RegOrConstant<InstrRegT>)>,
 ) -> Result<Flow, CompileError> {
     let w = cx.width(lhs.width().or(rhs.width()).unwrap_or(64))?;
+    let c = cmp_cond(cond);
     cx.load(lhs, Tmp::T1, w);
     let rhs = cx.src(rhs, Tmp::T2, w);
-    cx.e.set_cmp(Tmp::T0, cmp_cond(cond), Tmp::T1, rhs, w, RT::SIGNEDNESS);
+    cx.e.set_cmp(Tmp::T0, c, Tmp::T1, rhs, w, RT::SIGNEDNESS);
+    // the flag is still stored, nothing proves dst is dead; storing leaves T1 / T2 alone
     store_flag(cx, dst)?;
+    if let Some((if_set, target)) = branch {
+        let c = if if_set { c } else { c.negate() };
+        control::branch_on(cx, c, Tmp::T1, rhs, w, RT::SIGNEDNESS, target);
+    }
     Ok(Flow::Next)
 }
 

@@ -385,7 +385,7 @@ impl IntEmitter for X86Emitter {
                     return;
                 }
                 if bits == 64 || bits == 0 {
-                    self.asm.nop()
+                    return;
                 } else {
                     record(&mut self.error, self.asm.shl(r64(dst), 64 - bits));
                     self.asm.shr(r64(dst), 64 - bits)
@@ -397,7 +397,7 @@ impl IntEmitter for X86Emitter {
                     return;
                 }
                 if bits == 32 || bits == 0 {
-                    self.asm.nop()
+                    return;
                 } else {
                     record(&mut self.error, self.asm.shl(r32(dst), 32 - bits));
                     self.asm.shr(r32(dst), 32 - bits)
@@ -414,7 +414,7 @@ impl IntEmitter for X86Emitter {
                     return;
                 }
                 if bits == 64 || bits == 0 {
-                    self.asm.nop()
+                    return;
                 } else {
                     record(&mut self.error, self.asm.shl(r64(dst), 64 - bits));
                     self.asm.sar(r64(dst), 64 - bits)
@@ -426,7 +426,7 @@ impl IntEmitter for X86Emitter {
                     return;
                 }
                 if bits == 32 || bits == 0 {
-                    self.asm.nop()
+                    return;
                 } else {
                     record(&mut self.error, self.asm.shl(r32(dst), 32 - bits));
                     self.asm.sar(r32(dst), 32 - bits)

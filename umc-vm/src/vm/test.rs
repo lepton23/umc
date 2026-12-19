@@ -381,6 +381,54 @@ fn hot_mem_mov_loop() {
 }
 
 #[test]
+fn hot_pinned_mem_offset_survives_host_calls() {
+    // m:4's offset is a loop pin, written by register moves only; alloc mid-loop flushes and reloads it
+    const PROG: &str = "
+        alloc m:2, #400
+        mov m:4, m:2
+        mov u64:0, #0
+    .LOOP:
+        store m:4, u64:0
+        alloc m:5, #8
+        add m:4, m:4, #8
+        add u64:0, u64:0, #1
+        slt u1:0, u64:0, #50
+        bnz .LOOP, u1:0
+        add m:6, m:2, #392
+        load u64:2, m:6
+        add m:7, m:2, #400
+        seq u64:3, m:4, m:7
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_uint::<u64>(2, u64::BITS), 49);
+    assert_eq!(vm.inspect_uint::<u64>(3, u64::BITS), 1);
+}
+
+#[test]
+fn hot_in_place_ops_on_pinned_counters() {
+    // dst = dst op rhs on pinned counters is computed in the pin: sub / mul / xor at both widths,
+    // rhs = dst itself, and a u8 that wraps so it must take the T0 path
+    const PROG: &str = "
+        mov i64:0, #100
+        mov i32:1, #-7
+        mov u64:2, #1
+        mov u8:3, #250
+    .LOOP:
+        sub i64:0, i64:0, #1
+        mul i32:1, i32:1, #-1
+        xor u64:2, u64:2, u64:2
+        add u64:2, u64:2, #3
+        add u8:3, u8:3, #1
+        bnz .LOOP, i64:0
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_int::<i64>(0, 64), 0);
+    assert_eq!(vm.inspect_int::<i32>(1, 32), -7); // 100 sign flips
+    assert_eq!(vm.inspect_uint::<u64>(2, u64::BITS), 3);
+    assert_eq!(vm.inspect_uint::<u8>(3, 8), (250u32 + 100) as u8);
+}
+
+#[test]
 fn hot_pinned_loop_writes_back_at_exits() {
     // counters and the float sum sit in loop pins: alloc is a host call mid-loop (flush then reload),
     // the bz breaks out mid-loop through the flush stub, so dirty pins must reach RegState both ways

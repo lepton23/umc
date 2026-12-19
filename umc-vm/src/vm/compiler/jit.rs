@@ -781,6 +781,45 @@ mod tests {
         (exit, geti(&st, 0, 64), geti(&st, 1, 64))
     }
 
+    #[test]
+    fn fused_compare_branch_matches_flag() {
+        // bz skipping one stays in the block, so .OUT is an in-block label; the flag is still written
+        let in_block = "
+            slt u64:1, u64:0, #5
+            bz .OUT, u64:1
+            mov u64:2, #7
+        .OUT:
+            nop
+        ";
+        for (x, flag, two) in [(3, 1, 7), (5, 0, 0), (9, 0, 0)] {
+            let (exit, st) = run_block(in_block, &[(0, x)]);
+            assert_eq!(exit, BlockExit::Goto(4));
+            assert_eq!((get(&st, 1), get(&st, 2)), (flag, two), "x = {x}");
+        }
+        // .OUT is past the block end, so the branch leaves it; signed compare, bz negates it
+        let leaves = |br: &str| {
+            format!(
+                "sge u64:1, i64:0, #-2
+                {br} .OUT, u64:1
+                nop
+                nop
+            .OUT:
+                nop
+            "
+            )
+        };
+        for (x, flag) in [(-5i64, 0), (-2, 1), (4, 1)] {
+            for (br, taken) in [("bnz", flag == 1), ("bz", flag == 0)] {
+                let prog = assemble_prog(&leaves(br)).unwrap().instructions;
+                let (exit, st) = run_on(&prog, |st| {
+                    st.store_prim(Reg::<SignedRegT> { index: 0, width: 64 }, x)
+                });
+                assert_eq!(exit, BlockExit::Goto(if taken { 4 } else { 2 }), "{br} x = {x}");
+                assert_eq!(get(&st, 1), flag);
+            }
+        }
+    }
+
     // block runs on through .END since bz skipping one instruction stays in it
     #[test]
     fn branch_over_mov_selects() {

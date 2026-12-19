@@ -60,29 +60,35 @@ pub(super) fn branch_zero<E: Emitter, RT: JitInt>(
         RegOrConstant::Reg(r) => {
             let w = cx.width(r.width)?;
             cx.load_reg(r, Tmp::T0, w);
-            let in_block = match target {
-                RegOrConstant::Const(t) => cx.pc_label(*t),
-                RegOrConstant::Reg(_) => None,
-            };
-            match in_block {
-                // one jcc straight to the target, instead of jcc + jmp next + jmp target
-                Some(l) => {
-                    cx.e.branch_cmp(cond, Tmp::T0, Src::Imm(0), w, RT::SIGNEDNESS, l)
-                }
-                // leaving the block: skip the exit when not taken
-                None => {
-                    let not = if cond == CmpCond::Eq {
-                        CmpCond::Ne
-                    } else {
-                        CmpCond::Eq
-                    };
-                    let skip = cx.e.new_label();
-                    cx.e.branch_cmp(not, Tmp::T0, Src::Imm(0), w, RT::SIGNEDNESS, skip);
-                    exit_to(cx, target);
-                    cx.e.bind(skip);
-                }
-            }
+            branch_on(cx, cond, Tmp::T0, Src::Imm(0), w, RT::SIGNEDNESS, target);
             Ok(Flow::Next)
+        }
+    }
+}
+
+/// go to target if lhs cond rhs, else fall through
+pub(super) fn branch_on<E: Emitter>(
+    cx: &mut Ctx<E>,
+    cond: CmpCond,
+    lhs: Tmp,
+    rhs: Src,
+    w: OpWidth,
+    s: Signedness,
+    target: &RegOrConstant<InstrRegT>,
+) {
+    let in_block = match target {
+        RegOrConstant::Const(t) => cx.pc_label(*t),
+        RegOrConstant::Reg(_) => None,
+    };
+    match in_block {
+        // one jcc straight to the target, instead of jcc + jmp next + jmp target
+        Some(l) => cx.e.branch_cmp(cond, lhs, rhs, w, s, l),
+        // leaving the block: skip the exit when not taken
+        None => {
+            let skip = cx.e.new_label();
+            cx.e.branch_cmp(cond.negate(), lhs, rhs, w, s, skip);
+            exit_to(cx, target);
+            cx.e.bind(skip);
         }
     }
 }
