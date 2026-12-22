@@ -115,7 +115,8 @@ if (( arm )); then
 else
 	csv="$results_dir/results-$dataset-x86_64-$(date +%Y%m%d-%H%M%S).csv"
 fi
-echo "benchmark,config,mean_s,stddev_s,min_s,max_s,output,checksum" > "$csv"
+partial="$csv.partial"; trap 'rm -f "$partial"' EXIT # only renamed to $csv after the whole pass
+echo "benchmark,config,mean_s,stddev_s,min_s,max_s,output,checksum" > "$partial"
 
 # Native polybench runtime, same flags as the kernels
 clang-19 -O2 -fno-builtin -DPOLYBENCH_DUMP_ARRAYS -I "$root/utilities" \
@@ -248,7 +249,7 @@ for b in "${benches[@]}"; do
                         if hyperfine "${hf[@]}"; then
                                 # hyperfine csv columns: command,mean,stddev,median,user,system,min,max
                                 while IFS=, read -r name mean stddev _median _user _system min max _rest; do
-                                        echo "$b,$name,$mean,$stddev,$min,$max,${status[$name]},${sum[$name]:-}" >> "$csv"
+                                        echo "$b,$name,$mean,$stddev,$min,$max,${status[$name]},${sum[$name]:-}" >> "$partial"
                                 done < <(tail -n +2 "$outd/hyperfine.csv")
                         else
                                 echo "  hyperfine failed for $b, skipping" >&2
@@ -258,17 +259,18 @@ for b in "${benches[@]}"; do
                                 printf '  timing %-16s ' "${names[i]}"
                                 stats=$(time_cmd "${cmds[i]}")
                                 echo "$stats"
-                                echo "$b,${names[i]},$stats,${status[${names[i]}]},${sum[${names[i]}]:-}" >> "$csv"
+                                echo "$b,${names[i]},$stats,${status[${names[i]}]},${sum[${names[i]}]:-}" >> "$partial"
                         done
                 fi
         fi
 
         # Record configurations that never got timed
         for cfg in "${configs[@]}"; do
-                case ${status[$cfg]:-} in missing|FAIL) echo "$b,$cfg,,,,,${status[$cfg]}," >> "$csv" ;; esac
+                case ${status[$cfg]:-} in missing|FAIL) echo "$b,$cfg,,,,,${status[$cfg]}," >> "$partial" ;; esac
         done
 done
 
+mv -f "$partial" "$csv"; trap - EXIT # whole pass done: publish the results
 # ---- summary -------------------------------------------------------------
 "$(dirname "$0")/bench-stats.sh" "$csv"
 
