@@ -13,7 +13,8 @@ results_dir=./bench-results
 
 umc_run="${UMC_RUN:-./target/release/umc-vm}"
 umc_arm_run="${UMC_ARM_RUN:-qemu-aarch64 -L /usr/aarch64-linux-gnu ./target/aarch64-unknown-linux-gnu/release/umc-vm}"
-wasm_run="${WASM_RUN:-wasmtime run}"
+wasm_compiler="${WASM_COMPILER:-winch}" # winch or cranelift
+wasm_run="${WASM_RUN:-wasmtime run -C compiler=$wasm_compiler,cache=n}"
 runs=10
 warmup=2
 cpu=""
@@ -170,9 +171,9 @@ cmd_for() {
                 local w="$progs/wasm/$v/$b.wasm"
                 [[ -f $w ]] || return 1
                 if (( use_wasmtime_aot )); then
-                        local cw="$build/wasm/$v/$b.cwasm"
+                        local cw="$build/wasm/$v/$b.$wasm_compiler.cwasm"
                         if [[ ! -f $cw || $w -nt $cw ]]; then
-                                "${wasm_argv[0]}" compile -o "$cw" "$w" >&2 || return 1
+                                "${wasm_argv[0]}" compile -C compiler="$wasm_compiler" -o "$cw" "$w" >&2 || return 1
                         fi
                         echo "$pin$wasm_run --allow-precompiled $cw"
                 else

@@ -52,7 +52,8 @@ pub struct VirtualMachine {
 }
 
 /// Number of times a block entry is interpreted before it is JIT compiled
-pub const DEFAULT_THRESHOLD: u32 = 20;
+/// 0 matches with the wasmtime Winch backend which compiles up front
+pub const DEFAULT_THRESHOLD: u32 = 0;
 
 pub struct VMOptions {
     /// Whether to print extra debugging information about which instructions are being executed
