@@ -4,6 +4,7 @@ use umc_model::reg_model::{InstrRegT, Reg, RegOrConstant};
 
 use super::int::JitInt;
 use super::{Ctx, Flow};
+use crate::vm::OptLevel;
 use crate::vm::compiler::emit::*;
 use crate::vm::compiler::lower::operand::JitReg;
 use crate::vm::compiler::{BlockExit, CompileError};
@@ -90,5 +91,9 @@ pub(super) fn branch_on<E: Emitter>(
             exit_to(cx, target);
             cx.e.bind(skip);
         }
+    }
+    // Winch spills at every conditional branch, so its cached registers don't reach the fallthrough
+    if cx.opt != OptLevel::Full {
+        cx.clear();
     }
 }

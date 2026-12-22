@@ -55,6 +55,17 @@ pub struct VirtualMachine {
 /// 0 matches with the wasmtime Winch backend which compiles up front
 pub const DEFAULT_THRESHOLD: u32 = 0;
 
+/// Which JIT optimisations are applied, for ablation benchmarks
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptLevel {
+    /// one basic block at a time, every value through the frame, every exit back to the VM
+    None,
+    /// what Winch also does: native control flow between and within blocks, block-local register caching, cmov selects
+    MirrorWinch,
+    /// adds loop pins, base hoisting, view caching, GEP and compare-branch fusion
+    Full,
+}
+
 pub struct VMOptions {
     /// Whether to print extra debugging information about which instructions are being executed
     pub verbose: bool,
@@ -62,6 +73,8 @@ pub struct VMOptions {
     pub jit_threshold: u32,
     /// Whether to print information on entries into native code to see JIT utilisation
     pub jit_util: bool,
+    /// Ignored when the `jit` feature is disabled
+    pub opt_level: OptLevel,
 }
 
 impl VMOptions {
@@ -72,6 +85,7 @@ impl VMOptions {
             verbose: true,
             jit_threshold: DEFAULT_THRESHOLD,
             jit_util: true,
+            opt_level: OptLevel::Full,
         }
     }
 }
@@ -120,7 +134,7 @@ impl VirtualMachine {
             environment: AnyEnvironment::new(),
             #[cfg(feature = "jit")]
             jit: JitEngine {
-                jit: NativeJit::new(program_len),
+                jit: NativeJit::new(program_len, options.opt_level),
                 states: vec![PcState::Cold(0); program_len],
                 blocks: Vec::new(),
                 layout: FrameLayout::new(),

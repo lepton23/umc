@@ -7,7 +7,7 @@ use umc_model::Program;
 use umc_model::binary::decode;
 
 use umc_vm::vm::VirtualMachine;
-use umc_vm::vm::{DEFAULT_THRESHOLD, VMOptions};
+use umc_vm::vm::{DEFAULT_THRESHOLD, OptLevel, VMOptions};
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -26,6 +26,14 @@ struct Args {
     /// turn jit utilisation info on
     #[arg(short, long)]
     util: bool,
+
+    /// Turn all JIT optimisations off (chaining, loop regions, register caching / pinning, fusion)
+    #[arg(long, conflicts_with = "mirror_winch")]
+    no_opt: bool,
+
+    /// Only keep JIT optimisations that Wasmtime's Winch backend has an equivalent of
+    #[arg(long)]
+    mirror_winch: bool,
 }
 
 fn main() {
@@ -73,6 +81,11 @@ fn main() {
         verbose: args.verbose,
         jit_threshold: args.threshold,
         jit_util: args.util,
+        opt_level: match (args.no_opt, args.mirror_winch) {
+            (true, _) => OptLevel::None,
+            (_, true) => OptLevel::MirrorWinch,
+            _ => OptLevel::Full,
+        },
     };
     println!("Executing program");
     VirtualMachine::create(prog, options).unwrap().execute();

@@ -10,6 +10,7 @@ use umc_model::{
     reg_model::{MemRegT, Reg, RegOrConstant, SignedRegT, UnsignedRegT},
 };
 
+use crate::vm::OptLevel;
 use crate::vm::compiler::{
     CompileError,
     bridge::NULL_BLOCK,
@@ -37,6 +38,10 @@ fn addr_slot<E: Emitter>(cx: &mut Ctx<E>, op: &RegOrConstant<MemRegT>) -> FrameS
 
 /// (ptr, len) of the block in slot a, looked up once per block while a still holds it
 fn view<E: Emitter>(cx: &mut Ctx<E>, a: FrameSlot) -> (Tmp, Tmp) {
+    // look the block up again on every access, the pair is still reserved until the next one
+    if cx.opt != OptLevel::Full {
+        cx.views.iter_mut().for_each(Vec::clear);
+    }
     if let Some(k) = cx.views.iter().position(|v| v.contains(&a)) {
         return PAIRS[k];
     }
@@ -183,6 +188,9 @@ pub(super) fn gep<E: Emitter>(
     cx: &mut Ctx<E>,
     rest: &[Instruction],
 ) -> Result<usize, CompileError> {
+    if cx.opt != OptLevel::Full {
+        return Ok(0);
+    }
     let mut n = 0;
     let cast = match rest.first() {
         Some(Instruction::Cast(SimpleCast::Resize(ResizeCast::Signed(t, s))))

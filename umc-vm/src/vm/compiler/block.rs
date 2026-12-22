@@ -6,6 +6,12 @@ use crate::vm::{
     helper, memory::safe::SafeAddress, state::RegState, types::address::InstructionAddress,
 };
 
+/// entry up to and including the first control flow instruction, the unit compiled without optimisations
+pub(crate) fn basic_block(program: &[Instruction], entry_pc: usize) -> Range<usize> {
+    let end = (entry_pc..program.len()).find(|&i| is_control_flow(&program[i]));
+    entry_pc..end.map_or(program.len(), |i| i + 1)
+}
+
 pub(crate) fn scan(
     program: &[Instruction],
     entry_pc: usize,

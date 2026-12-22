@@ -1,5 +1,5 @@
 use crate::vm::compiler::INTERPRET_BIT;
-use crate::vm::compiler::block::scan;
+use crate::vm::compiler::block::{basic_block, scan};
 use crate::vm::compiler::bridge::EnterFn;
 use crate::vm::compiler::frame::FrameLayout;
 use crate::vm::compiler::lower::lower_block;
@@ -11,7 +11,7 @@ use crate::vm::compiler::{
     exec_mem::{self, ExecPage},
 };
 use crate::vm::memory::safe::SafeMemoryManager;
-use crate::vm::{RegState, SafeAddress};
+use crate::vm::{OptLevel, RegState, SafeAddress};
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -59,13 +59,14 @@ pub struct Jit<E: Emitter> {
     _emitter: PhantomData<E>,
     runtime: Runtime,
     table: Box<[usize]>,
+    opt: OptLevel,
     pub native_entries: u64,
     pub interpret_exits: Vec<u64>,
     pub blacklisted_pcs: Vec<Option<String>>,
 }
 
 impl<E: Emitter> Jit<E> {
-    pub fn new(program_len: usize) -> Self {
+    pub fn new(program_len: usize, opt: OptLevel) -> Self {
         let runtime = Runtime::new::<E>();
         // vec![x; n] allocates exactly n, into_boxed_slice drops any spare capacity
         let table = vec![runtime.stub; program_len].into_boxed_slice();
@@ -74,6 +75,7 @@ impl<E: Emitter> Jit<E> {
             runtime,
             _emitter: PhantomData,
             table,
+            opt,
             native_entries: 0,
             interpret_exits: vec![0; program_len],
             blacklisted_pcs: vec![None; program_len],
@@ -125,7 +127,10 @@ impl<E: Emitter> Compiler for Jit<E> {
         state: &RegState<SafeAddress>,
         layout: &mut FrameLayout,
     ) -> Result<CompiledRequest<'p>, CompileError> {
-        let covered = scan(program, entry_pc, state);
+        let covered = match self.opt {
+            OptLevel::None => basic_block(program, entry_pc),
+            _ => scan(program, entry_pc, state),
+        };
         // table entry is reset to stub before ExecPage is dropped
         match lower_block::<E>(
             program,
@@ -135,6 +140,7 @@ impl<E: Emitter> Compiler for Jit<E> {
                 base: self.table.as_ptr() as usize,
                 len: self.table.len(),
             },
+            self.opt,
         ) {
             Ok(lowered) => {
                 let page = match ExecPage::commit(&lowered.code) {
@@ -261,7 +267,7 @@ mod tests {
         program: &[Instruction],
         setup: impl FnOnce(&mut RegState<SafeAddress>),
     ) -> (BlockExit, RegState<SafeAddress>, SafeMemoryManager) {
-        let mut jit = NativeJit::new(program.len());
+        let mut jit = NativeJit::new(program.len(), OptLevel::Full);
         let mut layout = FrameLayout::new();
         let mut state = RegState::new();
         let mut memory = SafeMemoryManager::new();
@@ -276,7 +282,7 @@ mod tests {
     }
 
     fn compile_err_instrs(program: &[Instruction]) -> CompileError {
-        match NativeJit::new(program.len()).compile_block(
+        match NativeJit::new(program.len(), OptLevel::Full).compile_block(
             program,
             0,
             &RegState::new(),
@@ -344,7 +350,7 @@ mod tests {
     #[test]
     fn util_counters_track_entries_exits_and_blacklist() {
         let program = assemble_prog(DIV_PROG).unwrap().instructions;
-        let mut jit = NativeJit::new(program.len());
+        let mut jit = NativeJit::new(program.len(), OptLevel::Full);
         let mut layout = FrameLayout::new();
         let (mut state, mut memory) = (RegState::new(), SafeMemoryManager::new());
         let request = jit.compile_block(&program, 0, &state, &mut layout).unwrap();
@@ -356,7 +362,7 @@ mod tests {
         let bad = assemble_prog("add u65:0, u65:0, #1\n")
             .unwrap()
             .instructions;
-        let mut jit = NativeJit::new(bad.len());
+        let mut jit = NativeJit::new(bad.len(), OptLevel::Full);
         assert!(
             jit.compile_block(&bad, 0, &RegState::new(), &mut FrameLayout::new())
                 .is_err()

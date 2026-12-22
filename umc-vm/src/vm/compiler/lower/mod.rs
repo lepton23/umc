@@ -22,7 +22,7 @@ use crate::vm::compiler::frame::{FrameSlot, MemKey, SlotKey};
 use crate::vm::compiler::jit::Table;
 use crate::vm::compiler::{BlockExit, CompileError, frame::FrameLayout};
 use crate::vm::compiler::{INTERPRET_BIT, emit::*};
-use crate::vm::helper;
+use crate::vm::{OptLevel, helper};
 
 pub(crate) struct Lowered {
     pub code: Vec<u8>,
@@ -43,6 +43,7 @@ struct Ctx<'a, E: Emitter> {
     e: E,
     layout: &'a mut FrameLayout,
     table: Table,
+    opt: OptLevel,
     // out-of-line BlockExit::Interpret stubs, emitted after main code
     bails: Vec<(Label, usize)>,
     // which slot each home reg mirrors
@@ -77,11 +78,13 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         range: Range<usize>,
         layout: &'a mut FrameLayout,
         table: Table,
+        opt: OptLevel,
     ) -> Self {
         let mut e = E::new();
         let mut pc_labels = vec![None; range.len()];
         let mut mark = |t: usize| {
-            if range.contains(&t) {
+            // unlabelled targets leave the block, even a jump back to its own entry
+            if opt != OptLevel::None && range.contains(&t) {
                 pc_labels[t - range.start].get_or_insert_with(|| e.new_label());
             }
         };
@@ -104,6 +107,7 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             e,
             layout,
             table,
+            opt,
             bails: Vec::new(),
             homes: [None; 5],
             fhomes: [None; 5],
@@ -151,7 +155,7 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             return self.e.jump(flush);
         }
         match to {
-            BlockExit::Goto(pc) if pc < self.table.len => {
+            BlockExit::Goto(pc) if pc < self.table.len && self.opt != OptLevel::None => {
                 self.e
                     .dispatch_static(pc as u64, (self.table.base + pc * 8) as u64);
             }
@@ -166,6 +170,9 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             // instr slots are never pinned, so the frame holds the target
             self.e.load_slot(Tmp::T0, slot, OpWidth::W64);
             return self.e.jump(flush);
+        }
+        if self.opt == OptLevel::None {
+            return self.e.exit_slot(slot);
         }
         self.e
             .dispatch_slot(slot, self.table.base as u64, self.table.len as u64);
@@ -363,7 +370,7 @@ impl<'a, E: Emitter> Ctx<'a, E> {
 
     fn bind(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
         // a pinned slot already has a register, caching it in a home too would only waste one
-        if self.pin_of(slot).is_some() {
+        if self.opt == OptLevel::None || self.pin_of(slot).is_some() {
             return;
         }
         self.invalidate(slot);
@@ -385,7 +392,7 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         self.next_home = (i + 1) % 5;
     }
     fn fbind(&mut self, slot: FrameSlot, f: FTmp, w: OpWidth) {
-        if self.fpin_of(slot).is_some() {
+        if self.opt == OptLevel::None || self.fpin_of(slot).is_some() {
             return;
         }
         self.finvalidate(slot);
@@ -489,30 +496,32 @@ pub(crate) fn lower_block<E: Emitter>(
     range: Range<usize>,
     layout: &mut FrameLayout,
     table: Table,
+    opt: OptLevel,
 ) -> Result<Lowered, CompileError> {
     if range.is_empty() {
         return Err(CompileError::EmptyBlock { pc: range.start });
     }
     // only worth it when the region loops, the prologue then runs once per entry, not per iteration
     // any back edge counts now, loop regions can start with preheader code before the header
-    let loops = range.clone().any(|i| match &program[i] {
-        Instruction::Jmp(RegOrConstant::Const(t))
-        | Instruction::Bz(RegOrConstant::Const(t), _)
-        | Instruction::Bnz(RegOrConstant::Const(t), _) => (range.start..=i).contains(t),
-        _ => false,
-    });
+    let loops = opt == OptLevel::Full
+        && range.clone().any(|i| match &program[i] {
+            Instruction::Jmp(RegOrConstant::Const(t))
+            | Instruction::Bz(RegOrConstant::Const(t), _)
+            | Instruction::Bnz(RegOrConstant::Const(t), _) => (range.start..=i).contains(t),
+            _ => false,
+        });
 
     // dry run tallies frame traffic per slot to pick pins, its code is thrown away
     // lowering is deterministic, so the real run makes the same slots and accesses
     let pins = if loops {
-        let mut dry = Ctx::<E>::new(program, range.clone(), layout, table);
+        let mut dry = Ctx::<E>::new(program, range.clone(), layout, table, opt);
         lower_range(&mut dry, program, range.clone(), loops)?;
         dry.choose_pins()
     } else {
         Default::default()
     };
 
-    let mut cx = Ctx::<E>::new(program, range.clone(), layout, table);
+    let mut cx = Ctx::<E>::new(program, range.clone(), layout, table, opt);
     (cx.pins, cx.fpins) = pins;
     if !cx.pins.is_empty() || !cx.fpins.is_empty() {
         cx.flush = Some(cx.e.new_label());
@@ -592,6 +601,9 @@ fn lower_range<E: Emitter>(
 /// int compare into a flag then bz / bnz on that flag (loop back edges), branching on the compare's operands
 /// `rest` stops before the next jump target, so nothing can land on the branch and skip the compare
 fn cmp_branch<E: Emitter>(cx: &mut Ctx<E>, rest: &[Instruction]) -> Result<usize, CompileError> {
+    if cx.opt != OptLevel::Full {
+        return Ok(0);
+    }
     let (if_set, target, flag) = match rest.get(1) {
         Some(Instruction::Bnz(t, CompareToZero::Unsigned(RegOrConstant::Reg(f)))) => (true, t, f),
         Some(Instruction::Bz(t, CompareToZero::Unsigned(RegOrConstant::Reg(f)))) => (false, t, f),
