@@ -22,6 +22,7 @@ precompile=0
 check=1
 arm=0
 umc_ext=umb
+opt_level=winch
 
 usage() {
         cat >&2 <<EOF
@@ -36,12 +37,13 @@ Usage: $0 [options] [benchmark ...]
   -C          skip the output-equivalence check
   -a          compile use compiled AArch64 target and run with QEMU
   -S          run UMC assembly (.umc) instead of bytecode (.umb)
+  -o LEVEL    UMC JIT optimisation level, added to the UMC command: none, winch (only what Winch has) or full (default: winch)
   -d DATASET  MINI, SMALL, MEDIUM, LARGE or EXTRALARGE (prompts if omitted)
 EOF
         exit 1
 }
 
-while getopts ":r:w:u:W:c:d:JCaSh" opt; do
+while getopts ":r:w:u:W:c:d:o:JCaSh" opt; do
         case $opt in
                 r) runs=$OPTARG ;;
                 w) warmup=$OPTARG ;;
@@ -53,12 +55,22 @@ while getopts ":r:w:u:W:c:d:JCaSh" opt; do
 		a) arm=1 ;;
                 S) umc_ext=umc ;;
                 d) dataset=$OPTARG ;;
+                o) opt_level=$OPTARG ;;
                 h) usage;;
                 :) echo "Option -$OPTARG requires an argument" >&2; usage ;;
                 \?) echo "Unknown option -$OPTARG" >&2; usage ;;
         esac
 done
 shift $((OPTIND - 1))
+
+case $opt_level in
+        none) opt_flag=" --no-opt" ;;
+        winch) opt_flag=" --mirror-winch" ;;
+        full) opt_flag="" ;;
+        *) echo "Error: unknown opt level '$opt_level'" >&2; usage ;;
+esac
+umc_run+=$opt_flag
+umc_arm_run+=$opt_flag
 
 if [[ -z $dataset ]]; then
         PS3="Dataset: "
