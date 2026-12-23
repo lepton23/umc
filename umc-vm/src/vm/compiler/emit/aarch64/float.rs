@@ -43,6 +43,39 @@ impl FloatEmitter for ArmEmitter {
         }
     }
 
+    fn fload_mem(
+        &mut self,
+        dst: FTmp,
+        ptr: Tmp,
+        len: Tmp,
+        offset: Tmp,
+        w: OpWidth,
+        fail: Label,
+    ) {
+        self.mem_bounds(len, offset, w.bytes(), fail);
+        let (d, p, o) = (freg(dst), reg(ptr), reg(offset));
+        match w {
+            OpWidth::W64 => arm!(self.ops ; ldr D(d), [X(p), X(o)]),
+            OpWidth::W32 => arm!(self.ops ; ldr S(d), [X(p), X(o)]),
+        }
+    }
+    fn fstore_mem(
+        &mut self,
+        ptr: Tmp,
+        len: Tmp,
+        offset: Tmp,
+        src: FTmp,
+        w: OpWidth,
+        fail: Label,
+    ) {
+        self.mem_bounds(len, offset, w.bytes(), fail);
+        let (s, p, o) = (freg(src), reg(ptr), reg(offset));
+        match w {
+            OpWidth::W64 => arm!(self.ops ; str D(s), [X(p), X(o)]),
+            OpWidth::W32 => arm!(self.ops ; str S(s), [X(p), X(o)]),
+        }
+    }
+
     // shortcut: always movz + movk, negatives cost up to 4 instrs where movn would be 1, upgrade if hot
     fn fmov_imm(&mut self, dst: FTmp, bits: u64, w: OpWidth) {
         let d = freg(dst);

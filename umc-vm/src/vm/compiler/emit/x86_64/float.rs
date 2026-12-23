@@ -18,6 +18,43 @@ impl FloatEmitter for X86Emitter {
         record(&mut self.error, r)
     }
 
+    fn fload_mem(
+        &mut self,
+        dst: FTmp,
+        ptr: Tmp,
+        len: Tmp,
+        offset: Tmp,
+        w: OpWidth,
+        fail: Label,
+    ) {
+        let r = self.mem_bounds(len, offset, w.bytes(), fail);
+        record(&mut self.error, r);
+        let m = r64(ptr) + r64(offset);
+        let r = match w {
+            OpWidth::W64 => self.asm.movsd_2(xmm(dst), qword_ptr(m)),
+            OpWidth::W32 => self.asm.movss(xmm(dst), dword_ptr(m)),
+        };
+        record(&mut self.error, r);
+    }
+    fn fstore_mem(
+        &mut self,
+        ptr: Tmp,
+        len: Tmp,
+        offset: Tmp,
+        src: FTmp,
+        w: OpWidth,
+        fail: Label,
+    ) {
+        let r = self.mem_bounds(len, offset, w.bytes(), fail);
+        record(&mut self.error, r);
+        let m = r64(ptr) + r64(offset);
+        let r = match w {
+            OpWidth::W64 => self.asm.movsd_2(qword_ptr(m), xmm(src)),
+            OpWidth::W32 => self.asm.movss(dword_ptr(m), xmm(src)),
+        };
+        record(&mut self.error, r);
+    }
+
     // register-immediate move
     fn fmov_imm(&mut self, dst: FTmp, bits: u64, w: OpWidth) {
         let r = match w {
@@ -32,18 +69,12 @@ impl FloatEmitter for X86Emitter {
         };
         record(&mut self.error, r);
     }
-    fn fmov_rr(&mut self, dst: FTmp, src: FTmp, w: OpWidth) {
+    fn fmov_rr(&mut self, dst: FTmp, src: FTmp, _w: OpWidth) {
         if dst == src {
             return;
         }
-        match w {
-            OpWidth::W64 => {
-                record(&mut self.error, self.asm.movsd_2(xmm(dst), xmm(src)));
-            }
-            OpWidth::W32 => {
-                record(&mut self.error, self.asm.movss(xmm(dst), xmm(src)));
-            }
-        }
+        // whole register at either width: movsd / movss keep dst's upper bits, so they'd wait on whatever last wrote dst
+        record(&mut self.error, self.asm.movaps(xmm(dst), xmm(src)));
     }
 
     fn fsqrt(&mut self, dst: FTmp, w: OpWidth) {

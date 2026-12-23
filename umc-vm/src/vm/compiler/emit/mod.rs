@@ -74,6 +74,14 @@ pub enum OpWidth {
     W32,
     W64,
 }
+impl OpWidth {
+    pub fn bytes(self) -> u8 {
+        match self {
+            OpWidth::W32 => 4,
+            OpWidth::W64 => 8,
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Src {
     Tmp(Tmp),
@@ -267,6 +275,26 @@ pub trait IntEmitter {
 pub trait FloatEmitter {
     fn fload_slot(&mut self, dst: FTmp, slot: FrameSlot, w: OpWidth);
     fn fstore_slot(&mut self, slot: FrameSlot, src: FTmp, w: OpWidth);
+
+    /// load_mem / store_mem for a float of width w, same checks
+    fn fload_mem(
+        &mut self,
+        dst: FTmp,
+        ptr: Tmp,
+        len: Tmp,
+        offset: Tmp,
+        w: OpWidth,
+        fail: Label,
+    );
+    fn fstore_mem(
+        &mut self,
+        ptr: Tmp,
+        len: Tmp,
+        offset: Tmp,
+        src: FTmp,
+        w: OpWidth,
+        fail: Label,
+    );
 
     // raw IEEE bits, f32 in low 32
     fn fmov_imm(&mut self, dst: FTmp, bits: u64, w: OpWidth);

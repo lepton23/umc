@@ -91,7 +91,7 @@ impl X86Emitter {
     }
 
     /// jumps to fail unless offset + bytes <= len
-    fn mem_bounds(
+    pub(super) fn mem_bounds(
         &mut self,
         len: Tmp,
         offset: Tmp,

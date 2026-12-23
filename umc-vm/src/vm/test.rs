@@ -520,6 +520,65 @@ fn hot_pinned_i32_offset_is_sign_extended() {
     assert_eq!(vm.inspect_int::<i32>(2, 32), -196);
 }
 
+#[test]
+fn hot_float_load_store_see_latest_value() {
+    // same float register written by arithmetic between stores, and by loads between arithmetic, in one block
+    const PROG: &str = "
+        alloc m:0, #32
+        add m:1, m:0, #8
+        mov u64:0, #50
+    .LOOP:
+        mov f64:0, #1.5
+        store m:0, f64:0
+        add f64:0, f64:0, #1.0
+        store m:1, f64:0
+        load f64:1, m:0
+        add f64:2, f64:1, #0.0
+        load f64:1, m:1
+        add f64:3, f64:1, #0.0
+        sub u64:0, u64:0, #1
+        bnz .LOOP, u64:0
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_float::<f64>(2, 64), 1.5);
+    assert_eq!(vm.inspect_float::<f64>(3, 64), 2.5);
+}
+
+#[test]
+fn hot_float_memory_both_widths() {
+    // pinned f64 / f32 loaded from, updated and stored back to memory every iteration
+    const PROG: &str = "
+        alloc m:0, #800
+        alloc m:1, #400
+        mov u64:0, #0
+        mov f64:0, #0.5
+        mov f32:0, #0.25
+    .LOOP:
+        mul u64:1, u64:0, #8
+        add m:2, m:0, u64:1
+        mul u64:2, u64:0, #4
+        add m:3, m:1, u64:2
+        store m:2, f64:0
+        store m:3, f32:0
+        load f64:1, m:2
+        load f32:1, m:3
+        add f64:0, f64:1, #1.0
+        add f32:0, f32:1, #2.0
+        add u64:0, u64:0, #1
+        slt u1:0, u64:0, #100
+        bnz .LOOP, u1:0
+        add m:4, m:0, #792
+        load f64:2, m:4
+        add m:5, m:1, #396
+        load f32:2, m:5
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_float::<f64>(0, 64), 100.5);
+    assert_eq!(vm.inspect_float::<f32>(0, 32), 200.25);
+    assert_eq!(vm.inspect_float::<f64>(2, 64), 99.5);
+    assert_eq!(vm.inspect_float::<f32>(2, 32), 198.25);
+}
+
 #[cfg(feature = "jit")]
 #[test]
 fn jit_only_compiles_block_leaders() {

@@ -13,11 +13,11 @@ use umc_model::{
 use crate::vm::compiler::{
     CompileError,
     bridge::NULL_BLOCK,
-    emit::{AluOp, Arg, CmpCond, Emitter, OpWidth, Signedness, Src, Tmp},
+    emit::{AluOp, Arg, CmpCond, Emitter, FTmp, OpWidth, Signedness, Src, Tmp},
     frame::{FrameSlot, MemKey},
     host_mem::{self, jit_load, jit_store},
     lower::{
-        Ctx, Flow, HOME_BASES, PAIRS, address,
+        Ctx, Flow, HOME_BASES, PAIRS, address, float,
         int::{cmp_cond, store_flag},
         operand::JitReg,
     },
@@ -110,10 +110,10 @@ fn call_checked<E: Emitter>(cx: &mut Ctx<E>, f: usize, args: &[Arg]) {
     );
 }
 
-/// access size of a value register the inline path handles
-fn prim_bytes<E: Emitter>(cx: &Ctx<E>, width: RegWidth, float: bool) -> Result<u8, CompileError> {
-    match (width, float) {
-        (8 | 16, false) | (32 | 64, _) => Ok((width / 8) as u8),
+/// access size of an integer register the inline path handles
+fn prim_bytes<E: Emitter>(cx: &Ctx<E>, width: RegWidth) -> Result<u8, CompileError> {
+    match width {
+        8 | 16 | 32 | 64 => Ok((width / 8) as u8),
         _ => Err(cx.unsupported("load width")),
     }
 }
@@ -313,21 +313,27 @@ pub(super) fn load<E: Emitter>(
     let a = addr_slot(cx, src);
     let (bytes, sign, d) = match dst {
         AnySingleReg::Unsigned(r) => (
-            prim_bytes(cx, r.width, false)?,
+            prim_bytes(cx, r.width)?,
             Signedness::Unsigned,
             cx.layout.write_slot(JitReg::key(r)),
         ),
         AnySingleReg::Signed(r) => (
-            prim_bytes(cx, r.width, false)?,
+            prim_bytes(cx, r.width)?,
             Signedness::Signed,
             cx.layout.write_slot(JitReg::key(r)),
         ),
-        // raw bits, f32 zero extended like SlotPrim::to_slot
-        AnySingleReg::Float(r) => (
-            prim_bytes(cx, r.width, true)?,
-            Signedness::Unsigned,
-            cx.layout.write_slot(JitReg::key(r)),
-        ),
+        // straight into a float register, going through an integer one would keep the slot from being pinned
+        AnySingleReg::Float(r) => {
+            let w = float::fwidth(cx, r.width)?;
+            let d = cx.layout.write_slot(JitReg::key(r));
+            let (p, n) = view(cx, a);
+            let off = cx.use_reg(next(a), Tmp::T1, OpWidth::W64);
+            let fail = cx.bail_label();
+            let t = cx.fpin_of(d).unwrap_or(FTmp::F0);
+            cx.e.fload_mem(t, p, n, off, w, fail);
+            cx.fstore_slot(d, t, w);
+            return Ok(Flow::Next);
+        }
         // rare, stay on host calls
         AnySingleReg::Instr(r) => {
             let d = cx.layout.write_slot(JitReg::key(r));
@@ -362,17 +368,23 @@ pub(super) fn store<E: Emitter>(
     let a = addr_slot(cx, dst);
     let (bytes, s) = match src {
         AnySingleReg::Unsigned(r) => (
-            prim_bytes(cx, r.width, false)?,
+            prim_bytes(cx, r.width)?,
             cx.layout.read_slot(JitReg::key(r)),
         ),
         AnySingleReg::Signed(r) => (
-            prim_bytes(cx, r.width, false)?,
+            prim_bytes(cx, r.width)?,
             cx.layout.read_slot(JitReg::key(r)),
         ),
-        AnySingleReg::Float(r) => (
-            prim_bytes(cx, r.width, true)?,
-            cx.layout.read_slot(JitReg::key(r)),
-        ),
+        AnySingleReg::Float(r) => {
+            let w = float::fwidth(cx, r.width)?;
+            let s = cx.layout.read_slot(JitReg::key(r));
+            let (p, n) = view(cx, a);
+            let off = cx.use_reg(next(a), Tmp::T1, OpWidth::W64);
+            let v = cx.use_freg(s, FTmp::F0, w);
+            let fail = cx.bail_label();
+            cx.e.fstore_mem(p, n, off, v, w, fail);
+            return Ok(Flow::Next);
+        }
         AnySingleReg::Instr(r) => {
             let s = cx.layout.read_slot(JitReg::key(r));
             return host_access(
