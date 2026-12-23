@@ -3,6 +3,22 @@ name = "umc-vm"
 version = "0.1.0"
 description = "Virtual Machine for Universal Machine Code"
 edition = "2024"
+default-run = "umc-vm"
+
+# one binary per JIT optimisation level, vm::OPT picks the level from the binary's name
+# unit tests run once, through the library
+[[bin]]
+name = "umc-vm"
+path = "src/main.rs"
+test = false
+
+[[bin]]
+name = "umc-vm-no-opt"
+test = false
+
+[[bin]]
+name = "umc-vm-mirror-winch"
+test = false
 
 [dependencies]
 umc-model = { path = "../umc-model" }

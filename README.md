@@ -10,6 +10,7 @@ Compiling umc text programs into UMC binary files:
 
 To produce a standalone binary, `cargo build --release` will build all packages
 - UMC Virtual Machine (bundled with an assembler by default): `target/release/umc-vm`
+  - `umc-vm-no-opt` and `umc-vm-mirror-winch` next to it have fewer JIT optimisations compiled in, `umc-vm --no-opt` / `--mirror-winch` run them
 - UMC Assembler only: `target/release/umcc`
 
 # Cross-compilation to other architectures and testing

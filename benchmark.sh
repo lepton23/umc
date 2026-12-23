@@ -37,7 +37,7 @@ Usage: $0 [options] [benchmark ...]
   -C          skip the output-equivalence check
   -a          compile use compiled AArch64 target and run with QEMU
   -S          run UMC assembly (.umc) instead of bytecode (.umb)
-  -o LEVEL    UMC JIT optimisation level, added to the UMC command: none, winch (only what Winch has) or full (default: winch)
+  -o LEVEL    UMC JIT optimisation level, picks the umc-vm binary built for it: none, winch (only what Winch has) or full (default: winch)
   -d DATASET  MINI, SMALL, MEDIUM, LARGE or EXTRALARGE (prompts if omitted)
 EOF
         exit 1
@@ -64,13 +64,19 @@ done
 shift $((OPTIND - 1))
 
 case $opt_level in
-        none) opt_flag=" --no-opt" ;;
-        winch) opt_flag=" --mirror-winch" ;;
-        full) opt_flag="" ;;
+        none) opt_bin=umc-vm-no-opt ;;
+        winch) opt_bin=umc-vm-mirror-winch ;;
+        full) opt_bin=umc-vm ;;
         *) echo "Error: unknown opt level '$opt_level'" >&2; usage ;;
 esac
-umc_run+=$opt_flag
-umc_arm_run+=$opt_flag
+# run that binary directly, going through umc-vm's flags would add a process start to every timing
+use_opt_bin() { sed -E "s#(^|[ /])umc-vm(-no-opt|-mirror-winch)?( |\$)#\1$opt_bin\3#" <<<"$1"; }
+umc_run=$(use_opt_bin "$umc_run")
+umc_arm_run=$(use_opt_bin "$umc_arm_run")
+if (( arm )); then umc_used=$umc_arm_run; else umc_used=$umc_run; fi
+[[ " ${umc_used//\// } " == *" $opt_bin "* ]] ||
+        { echo "Error: no umc-vm in '$umc_used' to apply -o $opt_level to" >&2; exit 1; }
+echo "UMC command: $umc_used"
 
 if [[ -z $dataset ]]; then
         PS3="Dataset: "

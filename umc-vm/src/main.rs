@@ -1,13 +1,16 @@
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::PathBuf;
+use std::process::Command;
 
 use clap::Parser;
 use umc_model::Program;
 use umc_model::binary::decode;
 
-use umc_vm::vm::VirtualMachine;
-use umc_vm::vm::{DEFAULT_THRESHOLD, OptLevel, VMOptions};
+// built into each binary rather than taken from the library, so vm::OPT is that binary's own
+mod vm;
+use vm::VirtualMachine;
+use vm::{DEFAULT_THRESHOLD, OPT, OptLevel, VMOptions};
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -27,17 +30,42 @@ struct Args {
     #[arg(short, long)]
     util: bool,
 
-    /// Turn all JIT optimisations off (chaining, loop regions, register caching / pinning, fusion)
+    /// Turn all JIT optimisations off (chaining, loop regions, register caching / pinning, fusion): runs umc-vm-no-opt
     #[arg(long, conflicts_with = "mirror_winch")]
     no_opt: bool,
 
-    /// Only keep JIT optimisations that Wasmtime's Winch backend has an equivalent of
+    /// Only keep JIT optimisations that Wasmtime's Winch backend has an equivalent of: runs umc-vm-mirror-winch
     #[arg(long)]
     mirror_winch: bool,
 }
 
+/// hand over to the binary next to this one, called with the same arguments
+fn run_sibling(name: &str) -> ! {
+    let exe = std::env::current_exe()
+        .expect("path of this binary")
+        .with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let mut cmd = Command::new(&exe);
+    cmd.args(std::env::args_os().skip(1));
+    // replaces this process, so only the start-up is paid twice
+    #[cfg(unix)]
+    let err = std::os::unix::process::CommandExt::exec(&mut cmd);
+    #[cfg(not(unix))]
+    let err = match cmd.status() {
+        Ok(s) => std::process::exit(s.code().unwrap_or(1)),
+        Err(e) => e,
+    };
+    eprintln!("Failed to run {}: {err}", exe.display());
+    std::process::exit(1);
+}
+
 fn main() {
     let args = Args::parse();
+    if args.no_opt && OPT != OptLevel::None {
+        run_sibling("umc-vm-no-opt");
+    }
+    if args.mirror_winch && OPT != OptLevel::MirrorWinch {
+        run_sibling("umc-vm-mirror-winch");
+    }
 
     let path = args.program;
     let is_assembly = path.extension().is_some_and(|ext| ext == "umc");
@@ -81,11 +109,6 @@ fn main() {
         verbose: args.verbose,
         jit_threshold: args.threshold,
         jit_util: args.util,
-        opt_level: match (args.no_opt, args.mirror_winch) {
-            (true, _) => OptLevel::None,
-            (_, true) => OptLevel::MirrorWinch,
-            _ => OptLevel::Full,
-        },
     };
     println!("Executing program");
     VirtualMachine::create(prog, options).unwrap().execute();

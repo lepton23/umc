@@ -66,6 +66,13 @@ pub enum OptLevel {
     Full,
 }
 
+/// Fixed per binary so checks on it compile away: every umc-vm binary builds this module, only its name differs
+pub const OPT: OptLevel = match env!("CARGO_CRATE_NAME").as_bytes() {
+    b"umc_vm_no_opt" => OptLevel::None,
+    b"umc_vm_mirror_winch" => OptLevel::MirrorWinch,
+    _ => OptLevel::Full,
+};
+
 pub struct VMOptions {
     /// Whether to print extra debugging information about which instructions are being executed
     pub verbose: bool,
@@ -73,8 +80,6 @@ pub struct VMOptions {
     pub jit_threshold: u32,
     /// Whether to print information on entries into native code to see JIT utilisation
     pub jit_util: bool,
-    /// Ignored when the `jit` feature is disabled
-    pub opt_level: OptLevel,
 }
 
 impl VMOptions {
@@ -85,7 +90,6 @@ impl VMOptions {
             verbose: true,
             jit_threshold: DEFAULT_THRESHOLD,
             jit_util: true,
-            opt_level: OptLevel::Full,
         }
     }
 }
@@ -134,7 +138,7 @@ impl VirtualMachine {
             environment: AnyEnvironment::new(),
             #[cfg(feature = "jit")]
             jit: JitEngine {
-                jit: NativeJit::new(program_len, options.opt_level),
+                jit: NativeJit::new(program_len),
                 states: vec![PcState::Cold(0); program_len],
                 blocks: Vec::new(),
                 layout: FrameLayout::new(),
