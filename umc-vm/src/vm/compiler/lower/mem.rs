@@ -128,6 +128,10 @@ pub(super) fn mov<E: Emitter>(
     let off = cx.use_reg(next(a), Tmp::T1, OpWidth::W64);
 
     let d = cx.layout.mem_write_slot(dst.index);
+    // storing a block over itself would drop its view, letting the store cache over the view's registers
+    if d == a {
+        return Ok(Flow::Next);
+    }
     let had_view = match (cx.views[0].contains(&a), cx.views[1].contains(&a)) {
         (false, false) => None,
         (true, false) => Some(0),
@@ -183,7 +187,7 @@ fn add_offset<E: Emitter>(cx: &mut Ctx<E>, a: FrameSlot, dst: &Reg<MemRegT>, idx
 
 /// frontend GEP shape: [cast i64:t1, iN:r] [mul i64:t2, i64:t1, #s] add m:d, m:b, i64:t2
 /// lowered as one op so the index stays in T2 and the block is loaded once
-/// temps are still stored since nothing proves they are dead, but not cached in homes
+/// temps are still stored since nothing proves they are dead
 /// returns how many instructions were consumed, 0 if rest doesn't start with the shape
 pub(super) fn gep<E: Emitter>(
     cx: &mut Ctx<E>,
@@ -257,7 +261,7 @@ pub(super) fn gep<E: Emitter>(
     Ok(n + 1)
 }
 
-/// write T2 to a GEP temp without taking a home, it is almost never read again
+/// write T2 to a GEP temp
 /// in a pinned loop region this is a register move, written back once at exit instead of every iteration
 fn store_temp<E: Emitter>(cx: &mut Ctx<E>, t: &Reg<SignedRegT>) {
     let slot = cx.layout.write_slot(JitReg::key(t));

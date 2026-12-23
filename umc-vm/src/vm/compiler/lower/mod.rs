@@ -259,7 +259,9 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     }
     fn store_slot(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
         self.count(slot, false, true);
+        // a float slot can be cached in both files (host call results are stored as ints)
         self.invalidate(slot);
+        self.finvalidate(slot);
         self.views[0].retain(|s| *s != slot);
         self.views[1].retain(|s| *s != slot);
         // pinned: no write-through, the flush stub writes it back once at exit
@@ -267,14 +269,17 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             return self.e.mov_rr(p, t, w);
         }
         self.e.store_slot(slot, t, w);
+        self.bind(slot, t, w);
     }
     fn fstore_slot(&mut self, slot: FrameSlot, f: FTmp, w: OpWidth) {
         self.count(slot, true, true);
+        self.invalidate(slot);
         self.finvalidate(slot);
         if let Some(p) = self.fpin_of(slot) {
             return self.e.fmov_rr(p, f, w);
         }
         self.e.fstore_slot(slot, f, w);
+        self.fbind(slot, f, w);
     }
 
     fn pin_of(&self, slot: FrameSlot) -> Option<Tmp> {

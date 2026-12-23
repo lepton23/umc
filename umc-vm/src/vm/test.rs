@@ -579,6 +579,52 @@ fn hot_float_memory_both_widths() {
     assert_eq!(vm.inspect_float::<f32>(2, 32), 198.25);
 }
 
+#[test]
+fn hot_host_result_changed_by_float_op() {
+    // mod's result comes back as int bits, the add writes it as a float, the next mod reads int bits again
+    const PROG: &str = "
+        mov u64:0, #50
+    .LOOP:
+        mov f64:0, #7.0
+        mod f64:0, f64:0, #5.0
+        add f64:0, f64:0, #2.0
+        mod f64:1, f64:0, #3.0
+        sub u64:0, u64:0, #1
+        bnz .LOOP, u64:0
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_float::<f64>(1, 64), 1.0);
+}
+
+#[test]
+fn hot_mem_self_mov_keeps_view() {
+    // m:1 is loaded, so nothing else shares its view; repeated movs step through every cache register
+    // block number over 8: used as a length by mistake it must pass the bounds check, not bail to the interpreter
+    const PROG: &str = "
+        mov u64:3, #20
+    .FILL:
+        alloc m:0, #8
+        sub u64:3, u64:3, #1
+        bnz .FILL, u64:3
+        alloc m:9, #64
+        store m:9, m:0
+        mov u64:0, #50
+        mov u64:1, #0
+    .LOOP:
+        load m:1, m:9
+        store m:1, u64:0
+        mov m:1, m:1
+        mov m:1, m:1
+        mov m:1, m:1
+        load u64:2, m:1
+        add u64:1, u64:1, u64:2
+        sub u64:0, u64:0, #1
+        bnz .LOOP, u64:0
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_uint::<u64>(1, u64::BITS), (1..=50u64).sum());
+}
+
 #[cfg(feature = "jit")]
 #[test]
 fn jit_only_compiles_block_leaders() {
