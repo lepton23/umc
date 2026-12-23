@@ -59,6 +59,21 @@ pub(super) fn load<E: Emitter>(
     Ok(())
 }
 
+// operand in some register: its pin, else loaded into t
+fn use_op<E: Emitter>(
+    cx: &mut Ctx<E>,
+    op: &RegOrConstant<FloatRegT>,
+    t: FTmp,
+    w: OpWidth,
+) -> Result<FTmp, CompileError> {
+    if let RegOrConstant::Reg(r) = op {
+        let s = slot(cx, r, w)?;
+        return Ok(cx.use_freg(s, t, w));
+    }
+    load(cx, op, t, w)?;
+    Ok(t)
+}
+
 // raw bits into integere tmp for host calls
 pub(super) fn load_bits<E: Emitter>(
     cx: &mut Ctx<E>,
@@ -93,11 +108,17 @@ pub(super) fn binop<E: Emitter>(
         // interpreter panics on these
         AluOp::And | AluOp::Or | AluOp::Xor => return Err(cx.unsupported("float bitwise op")),
     };
-    load(cx, lhs, FTmp::F0, w)?;
-    load(cx, rhs, FTmp::F1, w)?;
-    cx.e.falu(fop, FTmp::F0, FTmp::F1, w);
+    let l = use_op(cx, lhs, FTmp::F0, w)?;
+    let r = use_op(cx, rhs, FTmp::F1, w)?;
     let d = cx.layout.write_slot(FloatRegT::key(dst));
-    cx.fstore_slot(d, FTmp::F0, w);
+    // falu is dst = dst op rhs, so compute in dst's pin unless moving lhs there would overwrite rhs
+    let t = match cx.fpin_of(d) {
+        Some(p) if p != r || p == l => p,
+        _ => FTmp::F0,
+    };
+    cx.e.fmov_rr(t, l, w);
+    cx.e.falu(fop, t, r, w);
+    cx.fstore_slot(d, t, w);
     Ok(Flow::Next)
 }
 
@@ -143,9 +164,9 @@ pub(super) fn compare<E: Emitter>(
         b if b <= 32 => OpWidth::W32,
         _ => OpWidth::W64,
     };
-    load(cx, lhs, FTmp::F0, w)?;
-    load(cx, rhs, FTmp::F1, w)?;
-    cx.e.fset_cmp(Tmp::T0, cmp_cond(cond), FTmp::F0, FTmp::F1, w);
+    let l = use_op(cx, lhs, FTmp::F0, w)?;
+    let r = use_op(cx, rhs, FTmp::F1, w)?;
+    cx.e.fset_cmp(Tmp::T0, cmp_cond(cond), l, r, w);
     store_flag(cx, dst)
 }
 
@@ -155,10 +176,10 @@ pub(super) fn sqrt<E: Emitter>(
     dst: &Reg<FloatRegT>,
 ) -> Result<Flow, CompileError> {
     let w = fwidth(cx, dst.width)?;
-    load(cx, &RegOrConstant::Reg(*dst), FTmp::F0, w)?;
-    cx.e.fsqrt(FTmp::F0, w);
+    let t = use_op(cx, &RegOrConstant::Reg(*dst), FTmp::F0, w)?;
+    cx.e.fsqrt(t, w);
     let d = cx.layout.write_slot(FloatRegT::key(dst));
-    cx.fstore_slot(d, FTmp::F0, w);
+    cx.fstore_slot(d, t, w);
     Ok(Flow::Next)
 }
 

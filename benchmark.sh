@@ -14,7 +14,8 @@ results_dir=./bench-results
 umc_run="${UMC_RUN:-./target/release/umc-vm}"
 umc_arm_run="${UMC_ARM_RUN:-qemu-aarch64 -L /usr/aarch64-linux-gnu ./target/aarch64-unknown-linux-gnu/release/umc-vm}"
 wasm_compiler="${WASM_COMPILER:-winch}" # winch or cranelift
-wasm_run="${WASM_RUN:-wasmtime run -C compiler=$wasm_compiler,cache=n}"
+wasm_default="wasmtime run -C compiler=$wasm_compiler,cache=n"
+wasm_run="${WASM_RUN:-$wasm_default}"
 runs=10
 warmup=2
 cpu=""
@@ -38,6 +39,7 @@ Usage: $0 [options] [benchmark ...]
   -a          compile use compiled AArch64 target and run with QEMU
   -S          run UMC assembly (.umc) instead of bytecode (.umb)
   -o LEVEL    UMC JIT optimisation level, picks the umc-vm binary built for it: none, winch (only what Winch has) or full (default: winch)
+              winch also makes Winch check memory bounds explicitly like UMC does, unless -W / \$WASM_RUN is given
   -d DATASET  MINI, SMALL, MEDIUM, LARGE or EXTRALARGE (prompts if omitted)
 EOF
         exit 1
@@ -77,6 +79,14 @@ if (( arm )); then umc_used=$umc_arm_run; else umc_used=$umc_run; fi
 [[ " ${umc_used//\// } " == *" $opt_bin "* ]] ||
         { echo "Error: no umc-vm in '$umc_used' to apply -o $opt_level to" >&2; exit 1; }
 echo "UMC command: $umc_used"
+
+# no guard pages: Winch then emits bounds checks on every access, as the UMC JIT has to
+wasm_bounds=""
+if [[ $opt_level == winch && $wasm_compiler == winch && $wasm_run == "$wasm_default" ]]; then
+        wasm_bounds="-O memory-guard-size=0,memory-reservation=0"
+        wasm_run+=" $wasm_bounds"
+fi
+echo "Wasm command: $wasm_run"
 
 if [[ -z $dataset ]]; then
         PS3="Dataset: "
@@ -190,9 +200,9 @@ cmd_for() {
                 local w="$progs/wasm/$v/$b.wasm"
                 [[ -f $w ]] || return 1
                 if (( use_wasmtime_aot )); then
-                        local cw="$build/wasm/$v/$b.$wasm_compiler.cwasm"
+                        local cw="$build/wasm/$v/$b.$wasm_compiler${wasm_bounds:+-bounds}.cwasm"
                         if [[ ! -f $cw || $w -nt $cw ]]; then
-                                "${wasm_argv[0]}" compile -C compiler="$wasm_compiler" -o "$cw" "$w" >&2 || return 1
+                                "${wasm_argv[0]}" compile -C compiler="$wasm_compiler" $wasm_bounds -o "$cw" "$w" >&2 || return 1
                         fi
                         echo "$pin$wasm_run --allow-precompiled $cw"
                 else

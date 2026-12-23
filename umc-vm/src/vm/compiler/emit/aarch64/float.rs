@@ -53,6 +53,9 @@ impl FloatEmitter for ArmEmitter {
         }
     }
     fn fmov_rr(&mut self, dst: FTmp, src: FTmp, w: OpWidth) {
+        if dst == src {
+            return;
+        }
         let d = freg(dst);
         let s = freg(src);
         match w {

@@ -83,14 +83,32 @@ impl<E: Emitter> Ctx<'_, E> {
         }
     }
 
-    /// operand as alu source: register loaded into t, constant kept as immediate
+    /// operand as alu source: pin or register loaded into t, constant kept as immediate
     pub(super) fn src<RT: JitReg>(&mut self, op: &RegOrConstant<RT>, t: Tmp, w: OpWidth) -> Src {
         match op {
             RegOrConstant::Const(c) => Src::Imm(RT::imm_bits(c)),
-            RegOrConstant::Reg(r) => {
-                self.load_reg(r, t, w);
-                Src::Tmp(t)
+            RegOrConstant::Reg(r) => Src::Tmp(self.use_val(r, t, w)),
+        }
+    }
+
+    /// use_reg for a value register
+    pub(super) fn use_val<RT: JitReg>(&mut self, r: &Reg<RT>, t: Tmp, w: OpWidth) -> Tmp {
+        let slot = self.layout.read_slot(RT::key(r));
+        if self.pin_of(slot).is_some() {
+            return self.use_reg(slot, t, w);
+        }
+        self.load_reg(r, t, w);
+        t
+    }
+
+    /// operand in some register, constants go in t
+    pub(super) fn use_op<RT: JitReg>(&mut self, op: &RegOrConstant<RT>, t: Tmp, w: OpWidth) -> Tmp {
+        match op {
+            RegOrConstant::Const(c) => {
+                self.e.mov_imm(t, RT::imm_bits(c), w);
+                t
             }
+            RegOrConstant::Reg(r) => self.use_val(r, t, w),
         }
     }
 

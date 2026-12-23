@@ -453,6 +453,73 @@ fn hot_pinned_loop_writes_back_at_exits() {
     assert_eq!(vm.inspect_float::<f64>(0, 64), 225.0);
 }
 
+#[test]
+fn hot_fused_compare_overwriting_its_operand() {
+    // the flag goes in the register being compared, the branch must still see the old value
+    const PROG: &str = "
+        mov u64:0, #100
+        mov u64:2, #0
+    .LOOP:
+        sub u64:0, u64:0, #1
+        add u64:2, u64:2, #1
+        mov u64:1, u64:0
+        sgt u64:1, u64:1, #5
+        bnz .LOOP, u64:1
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_uint::<u64>(0, u64::BITS), 5);
+    assert_eq!(vm.inspect_uint::<u64>(1, u64::BITS), 0);
+    assert_eq!(vm.inspect_uint::<u64>(2, u64::BITS), 95);
+}
+
+#[test]
+fn hot_pinned_dst_aliases_rhs() {
+    // dst = lhs op dst: moving lhs into dst's pin first would lose rhs
+    const PROG: &str = "
+        mov i64:0, #50
+        mov i64:1, #7
+        mov f64:0, #3.0
+        mov f64:1, #1.0
+    .LOOP:
+        sub i64:1, i64:0, i64:1
+        sub f64:1, f64:0, f64:1
+        div f64:1, f64:0, f64:1
+        sub i64:0, i64:0, #1
+        bnz .LOOP, i64:0
+    ";
+    let (mut i, mut x, mut f) = (50i64, 7i64, 1.0f64);
+    while i != 0 {
+        x = i - x;
+        f = 3.0 / (3.0 - f);
+        i -= 1;
+    }
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_int::<i64>(1, 64), x);
+    assert_eq!(vm.inspect_float::<f64>(1, 64), f);
+}
+
+#[test]
+fn hot_pinned_i32_offset_is_sign_extended() {
+    // a W32 pin only has its low half defined, so a negative mem offset must be widened, not used as is
+    const PROG: &str = "
+        alloc m:0, #400
+        add m:1, m:0, #396
+        mov i32:0, #0
+    .LOOP:
+        add m:2, m:1, i32:0
+        store m:2, i32:0
+        sub i32:0, i32:0, #4
+        sgt u1:0, i32:0, #-400
+        bnz .LOOP, u1:0
+        load i32:1, m:0
+        add m:3, m:0, #200
+        load i32:2, m:3
+    ";
+    let vm = compile_and_run(PROG);
+    assert_eq!(vm.inspect_int::<i32>(1, 32), -396);
+    assert_eq!(vm.inspect_int::<i32>(2, 32), -196);
+}
+
 #[cfg(feature = "jit")]
 #[test]
 fn jit_only_compiles_block_leaders() {

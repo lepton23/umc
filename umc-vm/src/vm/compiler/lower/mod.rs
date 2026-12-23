@@ -69,6 +69,8 @@ struct Ctx<'a, E: Emitter> {
     flush: Option<Label>,
     // frame traffic per slot (int accesses, float accesses, written), a dry run's tally picks the pins
     uses: FxHashMap<FrameSlot, (u32, u32, bool)>,
+    // what one access at each pc of the block counts for in uses, only filled for the dry run
+    weights: Vec<u32>,
 }
 
 impl<'a, E: Emitter> Ctx<'a, E> {
@@ -120,6 +122,7 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             fpins: Vec::new(),
             flush: None,
             uses: FxHashMap::default(),
+            weights: Vec::new(),
         }
     }
 
@@ -225,6 +228,15 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             self.bind(slot, t, w);
         }
     }
+    /// register holding slot: its pin, else scratch after loading it
+    /// read it at w only (a W32 pin's top half can be stale) and before anything stores to slot
+    fn use_reg(&mut self, slot: FrameSlot, scratch: Tmp, w: OpWidth) -> Tmp {
+        if let Some(p) = self.pin_of(slot) {
+            return p;
+        }
+        self.load_slot(scratch, slot, w);
+        scratch
+    }
     fn fload_slot(&mut self, f: FTmp, slot: FrameSlot, w: OpWidth) {
         self.count(slot, true, false);
         if let Some(p) = self.fpin_of(slot) {
@@ -236,6 +248,14 @@ impl<'a, E: Emitter> Ctx<'a, E> {
             self.e.fload_slot(f, slot, w);
             self.fbind(slot, f, w);
         }
+    }
+    /// use_reg for a float slot
+    fn use_freg(&mut self, slot: FrameSlot, scratch: FTmp, w: OpWidth) -> FTmp {
+        if let Some(p) = self.fpin_of(slot) {
+            return p;
+        }
+        self.fload_slot(scratch, slot, w);
+        scratch
     }
     fn store_slot(&mut self, slot: FrameSlot, t: Tmp, w: OpWidth) {
         self.count(slot, false, true);
@@ -264,16 +284,17 @@ impl<'a, E: Emitter> Ctx<'a, E> {
         self.fpins.iter().find(|p| p.0 == slot).map(|p| p.1)
     }
     fn count(&mut self, slot: FrameSlot, float: bool, write: bool) {
+        let w = self.weights.get(self.pc - self.entry).copied().unwrap_or(1);
         let u = self.uses.entry(slot).or_default();
         if float {
-            u.1 += 1;
+            u.1 += w;
         } else {
-            u.0 += 1;
+            u.0 += w;
         }
         u.2 |= write;
     }
 
-    /// hottest int / float slots of a dry run, most frame accesses first
+    /// hottest int / float slots of a dry run, most frame accesses first (weighted by loop depth)
     /// a slot accessed as both int and float (casts, bitwise float ops) stays in the frame,
     /// pinning it to one register file would leave the other reading a stale frame
     /// value and mem offset slots only: instr slots are read by dispatch_slot and mem block slots by pin(),
@@ -435,6 +456,28 @@ impl<'a, E: Emitter> Ctx<'a, E> {
     }
 }
 
+/// 8^(loop depth) for each pc in range, so a use in an inner loop outranks many outside it
+fn loop_weights(program: &[Instruction], range: Range<usize>) -> Vec<u32> {
+    // header -> last back edge, so a loop with several back edges is one level
+    let mut loops = FxHashMap::default();
+    for i in range.clone() {
+        if let Instruction::Jmp(RegOrConstant::Const(t))
+        | Instruction::Bz(RegOrConstant::Const(t), _)
+        | Instruction::Bnz(RegOrConstant::Const(t), _) = &program[i]
+            && (range.start..=i).contains(t)
+        {
+            loops.insert(*t, i);
+        }
+    }
+    range
+        .map(|pc| {
+            let depth = loops.iter().filter(|&(&t, &end)| (t..=end).contains(&pc));
+            // capped so the tallies can't overflow
+            8u32.pow(depth.count().min(5) as u32)
+        })
+        .collect()
+}
+
 /// locate invariate bases used in llvm GEP loops and cache for quick access
 /// address operands never written in range, most accessed first, at most `max`
 /// an access through a reg made by mov / add from a base counts towards that base
@@ -512,6 +555,7 @@ pub(crate) fn lower_block<E: Emitter>(
     // lowering is deterministic, so the real run makes the same slots and accesses
     let pins = if loops {
         let mut dry = Ctx::<E>::new(program, range.clone(), layout, table);
+        dry.weights = loop_weights(program, range.clone());
         lower_range(&mut dry, program, range.clone(), loops)?;
         dry.choose_pins()
     } else {
@@ -867,5 +911,13 @@ mod tests {
         let bases = hoistable(&prog, 0..prog.len(), 4);
         assert_eq!(bases, vec![MemKey::Reg(2), MemKey::Reg(1)]);
         assert_eq!(hoistable(&prog, 0..prog.len(), 1), vec![MemKey::Reg(2)]);
+    }
+
+    #[test]
+    fn loop_weights_follow_nesting() {
+        let to = |t| Instruction::Jmp(RegOrConstant::Const(t));
+        // 0: outside, 1..=5: outer loop, 2..=4: inner loop with two back edges, 6: forward exit
+        let program = [to(1), to(2), to(3), to(2), to(2), to(1), to(7)];
+        assert_eq!(loop_weights(&program, 0..7), [1, 8, 64, 64, 64, 8, 1]);
     }
 }

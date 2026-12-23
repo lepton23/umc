@@ -28,12 +28,12 @@ pub(super) fn add_iaddr<E: Emitter>(
     offset: &OffsetOp,
 ) -> Result<Flow, CompileError> {
     cx.load(base, Tmp::T0, OpWidth::W64);
-    load_offset(cx, offset, Tmp::T1)?;
+    let off = load_offset(cx, offset, Tmp::T1)?;
     cx.e.alu(
         AluOp::Add,
         Tmp::T0,
         Tmp::T0,
-        Src::Tmp(Tmp::T1),
+        Src::Tmp(off),
         OpWidth::W64,
         Signedness::Unsigned,
     );
@@ -41,13 +41,19 @@ pub(super) fn add_iaddr<E: Emitter>(
     Ok(Flow::Next)
 }
 
-/// offset as 64bit signed delta in t, same as helper::read_offset
+/// offset as 64bit signed delta in t or its pin, same as helper::read_offset
 pub(super) fn load_offset<E: Emitter>(
     cx: &mut Ctx<E>,
     offset: &OffsetOp,
     t: Tmp,
-) -> Result<(), CompileError> {
+) -> Result<Tmp, CompileError> {
     match offset {
+        OffsetOp::Unsigned(op) if op.width().is_none_or(|b| b == 64) => {
+            return Ok(cx.use_op(op, t, OpWidth::W64));
+        }
+        OffsetOp::Signed(op) if op.width().is_none_or(|b| b == 64) => {
+            return Ok(cx.use_op(op, t, OpWidth::W64));
+        }
         // u32 slot loads zero-extend, u64 is reinterpreted as isize by interpreter
         OffsetOp::Unsigned(op) => {
             let w = op.width().map_or(Ok(OpWidth::W64), |b| cx.width(b))?;
@@ -61,7 +67,7 @@ pub(super) fn load_offset<E: Emitter>(
             }
         }
     }
-    Ok(())
+    Ok(t)
 }
 
 pub(super) fn compare_iaddr<E: Emitter>(

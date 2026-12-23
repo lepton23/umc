@@ -45,6 +45,14 @@ pub(super) fn mov<E: Emitter, RT: JitInt>(
     let w = cx.width(dst.width)?;
     // src -> T1, dst -> T0
     let s = cx.src(s, Tmp::T1, w);
+    // pinned source and no wrap needed: store straight from the pin
+    if let Src::Tmp(p) = s
+        && p != Tmp::T1
+        && matches!(dst.width, 32 | 64)
+    {
+        cx.store(dst, p, w);
+        return Ok(Flow::Next);
+    }
     cx.e.unop(UnOp::Mov, Tmp::T0, s, w);
     write_result(cx, dst, w);
     Ok(Flow::Next)
@@ -61,14 +69,14 @@ pub(super) fn select<E: Emitter, RT: JitInt, CT: JitInt>(
 ) -> Result<(), CompileError> {
     let w = cx.width(dst.width)?;
     let cw = cx.width(c.width)?;
-    // f / old dst -> T0, t -> T1, c -> T2
+    // f / old dst -> T0, t -> pin / T1, c -> pin / T2
     match f {
         Some(f) => cx.load(f, Tmp::T0, w),
         None => cx.load_reg(dst, Tmp::T0, w),
     }
-    cx.load(t, Tmp::T1, w);
-    cx.load_reg(c, Tmp::T2, cw);
-    cx.e.cmov(Tmp::T0, Tmp::T1, cond, Tmp::T2, Src::Imm(0), cw, CT::SIGNEDNESS);
+    let t = cx.use_op(t, Tmp::T1, w);
+    let c = cx.use_val(c, Tmp::T2, cw);
+    cx.e.cmov(Tmp::T0, t, cond, c, Src::Imm(0), cw, CT::SIGNEDNESS);
     write_result(cx, dst, w);
     Ok(())
 }
@@ -81,29 +89,24 @@ pub(super) fn binop<E: Emitter, RT: JitInt>(
     rhs: &RegOrConstant<RT>,
 ) -> Result<Flow, CompileError> {
     let w = cx.width(dst.width)?;
-    // dst = dst op rhs on a pinned dst (loop counters): compute in the pin, no T0 round trip
-    // natural widths only, as they need no wrap; div / mod are tied to rax / rdx
-    let key = RT::key(dst);
-    if matches!(lhs, RegOrConstant::Reg(l) if RT::key(l) == key)
-        && matches!(dst.width, 32 | 64)
-        && !matches!(op, AluOp::Div | AluOp::Mod)
-        && let Some(p) = Some(cx.layout.read_slot(key)).and_then(|s| cx.pin_of(s))
-    {
-        let rhs = cx.src(rhs, Tmp::T1, w);
-        cx.e.alu(op, p, p, rhs, w, RT::SIGNEDNESS);
-        let slot = cx.layout.write_slot(key);
-        cx.store_slot(slot, p, w); // bookkeeping only, the move to itself is elided
-        return Ok(Flow::Next);
-    }
-    // lhs -> T0, rhs -> T1 / immediate, result in T0
-    cx.load(lhs, Tmp::T0, w);
+    // lhs -> pin / T0, rhs -> pin / T1 / immediate
+    let l = cx.use_op(lhs, Tmp::T0, w);
     let rhs = cx.src(rhs, Tmp::T1, w);
-    if let AluOp::Div | AluOp::Mod = op
-        && let Flow::End = guard_divisor::<E, RT>(cx, Tmp::T0, rhs, w)
-    {
-        return Ok(Flow::End);
+    if let AluOp::Div | AluOp::Mod = op {
+        if let Flow::End = guard_divisor::<E, RT>(cx, l, rhs, w) {
+            return Ok(Flow::End);
+        }
+    } else if matches!(dst.width, 32 | 64) {
+        // pinned dst: compute in the pin, no T0 round trip
+        // natural widths only, as they need no wrap; div / mod are tied to rax / rdx
+        let slot = cx.layout.write_slot(RT::key(dst));
+        if let Some(p) = cx.pin_of(slot) {
+            cx.e.alu(op, p, l, rhs, w, RT::SIGNEDNESS);
+            cx.store_slot(slot, p, w); // bookkeeping only, the move to itself is elided
+            return Ok(Flow::Next);
+        }
     }
-    cx.e.alu(op, Tmp::T0, Tmp::T0, rhs, w, RT::SIGNEDNESS);
+    cx.e.alu(op, Tmp::T0, l, rhs, w, RT::SIGNEDNESS);
     write_result(cx, dst, w);
     Ok(Flow::Next)
 }
@@ -175,14 +178,29 @@ pub(super) fn compare<E: Emitter, RT: JitInt>(
 ) -> Result<Flow, CompileError> {
     let w = cx.width(lhs.width().or(rhs.width()).unwrap_or(64))?;
     let c = cmp_cond(cond);
-    cx.load(lhs, Tmp::T1, w);
-    let rhs = cx.src(rhs, Tmp::T2, w);
-    cx.e.set_cmp(Tmp::T0, c, Tmp::T1, rhs, w, RT::SIGNEDNESS);
-    // the flag is still stored, nothing proves dst is dead; storing leaves T1 / T2 alone
+    // a fused branch reads the operands again after the flag store, so one sharing dst's slot needs its own copy
+    let flag = UnsignedRegT::key(dst);
+    let overwritten = |op: &RegOrConstant<RT>| {
+        branch.is_some() && matches!(op, RegOrConstant::Reg(r) if RT::key(r) == flag)
+    };
+    let l = if overwritten(lhs) {
+        cx.load(lhs, Tmp::T1, w);
+        Tmp::T1
+    } else {
+        cx.use_op(lhs, Tmp::T1, w)
+    };
+    let rhs = if overwritten(rhs) {
+        cx.load(rhs, Tmp::T2, w);
+        Src::Tmp(Tmp::T2)
+    } else {
+        cx.src(rhs, Tmp::T2, w)
+    };
+    cx.e.set_cmp(Tmp::T0, c, l, rhs, w, RT::SIGNEDNESS);
+    // the flag is still stored, nothing proves dst is dead
     store_flag(cx, dst)?;
     if let Some((if_set, target)) = branch {
         let c = if if_set { c } else { c.negate() };
-        control::branch_on(cx, c, Tmp::T1, rhs, w, RT::SIGNEDNESS, target);
+        control::branch_on(cx, c, l, rhs, w, RT::SIGNEDNESS, target);
     }
     Ok(Flow::Next)
 }
@@ -217,17 +235,17 @@ pub(super) fn left_shift<E: Emitter>(
     match params.dst {
         AnySingleReg::Unsigned(dst) => {
             let w = cx.width(dst.width)?;
-            cx.load(&RegOrConstant::Reg(dst), Tmp::T0, w);
+            let d = cx.use_val(&dst, Tmp::T0, w);
             let src = cx.src(&params.size, Tmp::T1, w);
-            cx.e.lshift(Tmp::T0, src, w);
-            cx.store(&dst, Tmp::T0, w);
+            cx.e.lshift(d, src, w);
+            cx.store(&dst, d, w);
         }
         AnySingleReg::Signed(dst) => {
             let w = cx.width(dst.width)?;
-            cx.load(&RegOrConstant::Reg(dst), Tmp::T0, w);
+            let d = cx.use_val(&dst, Tmp::T0, w);
             let src = cx.src(&params.size, Tmp::T1, w);
-            cx.e.lshift(Tmp::T0, src, w);
-            cx.store(&dst, Tmp::T0, w);
+            cx.e.lshift(d, src, w);
+            cx.store(&dst, d, w);
         }
         _ => panic!("Only uint and int can be bit shifted"),
     }
@@ -242,17 +260,17 @@ pub(super) fn logical_rshift<E: Emitter>(
     match params.dst {
         AnySingleReg::Unsigned(dst) => {
             let w = cx.width(dst.width)?;
-            cx.load(&RegOrConstant::Reg(dst), Tmp::T0, w);
+            let d = cx.use_val(&dst, Tmp::T0, w);
             let src = cx.src(&params.size, Tmp::T1, w);
-            cx.e.l_rshift(Tmp::T0, src, w);
-            cx.store(&dst, Tmp::T0, w);
+            cx.e.l_rshift(d, src, w);
+            cx.store(&dst, d, w);
         }
         AnySingleReg::Signed(dst) => {
             let w = cx.width(dst.width)?;
-            cx.load(&RegOrConstant::Reg(dst), Tmp::T0, w);
+            let d = cx.use_val(&dst, Tmp::T0, w);
             let src = cx.src(&params.size, Tmp::T1, w);
-            cx.e.l_rshift(Tmp::T0, src, w);
-            cx.store(&dst, Tmp::T0, w);
+            cx.e.l_rshift(d, src, w);
+            cx.store(&dst, d, w);
         }
         _ => panic!("Only uint and int can be bit shifted"),
     }
@@ -267,17 +285,17 @@ pub(super) fn arithmetic_rshift<E: Emitter>(
     match params.dst {
         AnySingleReg::Unsigned(dst) => {
             let w = cx.width(dst.width)?;
-            cx.load(&RegOrConstant::Reg(dst), Tmp::T0, w);
+            let d = cx.use_val(&dst, Tmp::T0, w);
             let src = cx.src(&params.size, Tmp::T1, w);
-            cx.e.a_rshift(Tmp::T0, src, w);
-            cx.store(&dst, Tmp::T0, w);
+            cx.e.a_rshift(d, src, w);
+            cx.store(&dst, d, w);
         }
         AnySingleReg::Signed(dst) => {
             let w = cx.width(dst.width)?;
-            cx.load(&RegOrConstant::Reg(dst), Tmp::T0, w);
+            let d = cx.use_val(&dst, Tmp::T0, w);
             let src = cx.src(&params.size, Tmp::T1, w);
-            cx.e.a_rshift(Tmp::T0, src, w);
-            cx.store(&dst, Tmp::T0, w);
+            cx.e.a_rshift(d, src, w);
+            cx.store(&dst, d, w);
         }
         _ => panic!("Only uint and int can be bit shifted"),
     }

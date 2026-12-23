@@ -125,7 +125,7 @@ pub(super) fn mov<E: Emitter>(
 ) -> Result<Flow, CompileError> {
     let a = addr_slot(cx, src);
     load_block_checked(cx, a, Tmp::T0);
-    cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
+    let off = cx.use_reg(next(a), Tmp::T1, OpWidth::W64);
 
     let d = cx.layout.mem_write_slot(dst.index);
     let had_view = match (cx.views[0].contains(&a), cx.views[1].contains(&a)) {
@@ -135,7 +135,7 @@ pub(super) fn mov<E: Emitter>(
         (true, true) => unreachable!("only one view should have block"),
     };
     cx.store_slot(d, Tmp::T0, OpWidth::W64);
-    cx.store_slot(next(d), Tmp::T1, OpWidth::W64);
+    cx.store_slot(next(d), off, OpWidth::W64);
     alias_view(cx, had_view, d);
 
     Ok(Flow::Next)
@@ -149,30 +149,31 @@ pub(super) fn add<E: Emitter>(
 ) -> Result<Flow, CompileError> {
     let a = addr_slot(cx, base);
     load_block_checked(cx, a, Tmp::T0);
-    address::load_offset(cx, offset, Tmp::T2)?;
-    add_offset(cx, a, dst, Tmp::T2);
+    let idx = address::load_offset(cx, offset, Tmp::T2)?;
+    add_offset(cx, a, dst, idx);
     Ok(Flow::Next)
 }
 
 /// dst = (block in T0, a's offset + idx), T0 must hold a's checked block
 fn add_offset<E: Emitter>(cx: &mut Ctx<E>, a: FrameSlot, dst: &Reg<MemRegT>, idx: Tmp) {
-    cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
+    let off = cx.use_reg(next(a), Tmp::T1, OpWidth::W64);
+    let d = cx.layout.mem_write_slot(dst.index);
+    let sum = cx.pin_of(next(d)).unwrap_or(Tmp::T1);
     cx.e.alu(
         AluOp::Add,
-        Tmp::T1,
-        Tmp::T1,
+        sum,
+        off,
         Src::Tmp(idx),
         OpWidth::W64,
         Signedness::Unsigned,
     );
-    let d = cx.layout.mem_write_slot(dst.index);
     let had_view = match (cx.views[0].contains(&a), cx.views[1].contains(&a)) {
         (false, false) => None,
         (true, false) => Some(0),
         (false, true) => Some(1),
         (true, true) => unreachable!("only one view should have block"),
     };
-    cx.store_slot(next(d), Tmp::T1, OpWidth::W64);
+    cx.store_slot(next(d), sum, OpWidth::W64);
     // d == a already holds the block
     if d != a {
         cx.store_slot(d, Tmp::T0, OpWidth::W64);
@@ -285,13 +286,13 @@ pub(super) fn compare<E: Emitter>(
         Signedness::Unsigned,
         other,
     );
-    cx.load_slot(Tmp::T1, next(l), OpWidth::W64);
-    cx.load_slot(Tmp::T2, next(r), OpWidth::W64);
+    let lo = cx.use_reg(next(l), Tmp::T1, OpWidth::W64);
+    let ro = cx.use_reg(next(r), Tmp::T2, OpWidth::W64);
     cx.e.set_cmp(
         Tmp::T0,
         cmp_cond(cond),
-        Tmp::T1,
-        Src::Tmp(Tmp::T2),
+        lo,
+        Src::Tmp(ro),
         OpWidth::W64,
         Signedness::Unsigned,
     );
@@ -343,10 +344,12 @@ pub(super) fn load<E: Emitter>(
         }
     };
     let (p, n) = view(cx, a);
-    cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
+    let off = cx.use_reg(next(a), Tmp::T1, OpWidth::W64);
     let fail = cx.bail_label();
-    cx.e.load_mem(Tmp::T0, p, n, Tmp::T1, bytes, sign, fail);
-    cx.store_slot(d, Tmp::T0, OpWidth::W64);
+    // only written once the bounds checks pass, so a pinned dst still holds its old value on bail
+    let t = cx.pin_of(d).unwrap_or(Tmp::T0);
+    cx.e.load_mem(t, p, n, off, bytes, sign, fail);
+    cx.store_slot(d, t, OpWidth::W64);
     Ok(Flow::Next)
 }
 
@@ -385,10 +388,11 @@ pub(super) fn store<E: Emitter>(
         }
     };
     let (p, n) = view(cx, a);
-    cx.load_slot(Tmp::T1, next(a), OpWidth::W64);
-    cx.load_slot(Tmp::T2, s, OpWidth::W64);
+    let off = cx.use_reg(next(a), Tmp::T1, OpWidth::W64);
+    // only the low `bytes` are stored, so a stale top half doesn't matter
+    let v = cx.use_reg(s, Tmp::T2, OpWidth::W64);
     let fail = cx.bail_label();
-    cx.e.store_mem(p, n, Tmp::T1, Tmp::T2, bytes, fail);
+    cx.e.store_mem(p, n, off, v, bytes, fail);
     Ok(Flow::Next)
 }
 

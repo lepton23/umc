@@ -109,12 +109,13 @@ fi
 # ---- main work --------------------------------------------------------
 RUSTFLAGS="-Aunused -Adead_code" cargo build -p umc-llvm -p umcc --release
 umcc="$PWD/target/release/umcc"
+umc_loop_passes='function(loop-simplify,lcssa,loop(loop-reduce),early-cse,loop-mssa(licm),instsimplify,dce)'
 
 for dataset in "${datasets[@]}"; do
 echo "=== $dataset ===" >&2
 ir=./polybench-output/$dataset
 out=./progs/translated/$dataset
-mkdir -p "$ir"/{phis,no-phis} "$out"/{phis,no-phis}
+mkdir -p "$ir"/{phis,no-phis,umc/phis,umc/no-phis} "$out"/{phis,no-phis}
 
 flags=(-O2 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops -fno-builtin -DPOLYBENCH_DUMP_ARRAYS -D${dataset}_DATASET -I "$root/utilities")
 
@@ -143,8 +144,12 @@ for file in "${files[@]}"; do
         opt-19 -passes='reg2mem' "$ir/phis/$base.bc" -o "$ir/no-phis/$base.bc"
         llvm-dis-19 "$ir/no-phis/$base.bc" -o "$ir/no-phis/$base.ll"
 
-        RUSTFLAGS="-Aunused -Adead_code" cargo run -q -p umc-llvm --release -- "$ir/phis/$base.bc" -o "$out/phis/$base.umc"
-        RUSTFLAGS="-Aunused -Adead_code" cargo run -q -p umc-llvm --release -- "$ir/no-phis/$base.bc" -o "$out/no-phis/$base.umc"
+        # llc -O2 runs loop strength reduction on the Wasm / native side, umc-llvm translates IR directly so it needs it run here
+        # separate output as native builds from phis / no-phis; no LICM promotion as it would undo reg2mem
+        for v in phis no-phis; do
+                opt-19 -disable-licm-promotion -passes="$umc_loop_passes" "$ir/$v/$base.bc" -o "$ir/umc/$v/$base.bc"
+                RUSTFLAGS="-Aunused -Adead_code" cargo run -q -p umc-llvm --release -- "$ir/umc/$v/$base.bc" -o "$out/$v/$base.umc"
+        done
 
         # ------- UMC assembly -> bytecode (.umb) ---------
         # umcc writes <name>.umb into the cwd
