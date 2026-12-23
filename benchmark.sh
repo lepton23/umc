@@ -24,6 +24,7 @@ check=1
 arm=0
 umc_ext=umb
 opt_level=winch
+bounds=1
 
 usage() {
         cat >&2 <<EOF
@@ -39,13 +40,14 @@ Usage: $0 [options] [benchmark ...]
   -a          compile use compiled AArch64 target and run with QEMU
   -S          run UMC assembly (.umc) instead of bytecode (.umb)
   -o LEVEL    UMC JIT optimisation level, picks the umc-vm binary built for it: none, winch (only what Winch has) or full (default: winch)
-              winch also makes Winch check memory bounds explicitly like UMC does, unless -W / \$WASM_RUN is given
+  -B          let wasmtime use guard pages instead of checking memory bounds explicitly like UMC does
+              (a -W / \$WASM_RUN command is always run as given)
   -d DATASET  MINI, SMALL, MEDIUM, LARGE or EXTRALARGE (prompts if omitted)
 EOF
         exit 1
 }
 
-while getopts ":r:w:u:W:c:d:o:JCaSh" opt; do
+while getopts ":r:w:u:W:c:d:o:JCaSBh" opt; do
         case $opt in
                 r) runs=$OPTARG ;;
                 w) warmup=$OPTARG ;;
@@ -56,6 +58,7 @@ while getopts ":r:w:u:W:c:d:o:JCaSh" opt; do
                 C) check=0 ;;
 		a) arm=1 ;;
                 S) umc_ext=umc ;;
+                B) bounds=0 ;;
                 d) dataset=$OPTARG ;;
                 o) opt_level=$OPTARG ;;
                 h) usage;;
@@ -80,9 +83,9 @@ if (( arm )); then umc_used=$umc_arm_run; else umc_used=$umc_run; fi
         { echo "Error: no umc-vm in '$umc_used' to apply -o $opt_level to" >&2; exit 1; }
 echo "UMC command: $umc_used"
 
-# no guard pages: Winch then emits bounds checks on every access, as the UMC JIT has to
+# no guard pages: wasmtime then emits bounds checks on every access, as the UMC JIT has to
 wasm_bounds=""
-if [[ $opt_level == winch && $wasm_compiler == winch && $wasm_run == "$wasm_default" ]]; then
+if (( bounds )) && [[ $wasm_run == "$wasm_default" ]]; then
         wasm_bounds="-O memory-guard-size=0,memory-reservation=0"
         wasm_run+=" $wasm_bounds"
 fi
